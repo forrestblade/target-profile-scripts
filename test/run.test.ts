@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import vm from "node:vm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runScript } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
 
@@ -351,6 +352,29 @@ describe("runScript time budget", () => {
     const r = run("Promise.reject({ get message() { for (;;) {} } });");
     expect(r.error?.message).toMatch(/cannot be read as text$/);
     expect(r.durationMs).toBeLessThan(450);
+  });
+
+  it("does not count the runner's own setup against the script", () => {
+    // Putting the sandbox objects in a fresh context can be slow on a busy machine; the
+    // script still gets its whole budget. Slow that step down by 150 ms, nothing else.
+    const run = vm.runInContext;
+    const spy = vi.spyOn(vm, "runInContext").mockImplementation((code, ...rest) => {
+      const out = run(code, ...rest);
+      if (code.startsWith("[JSON.stringify,")) {
+        const t = performance.now();
+        while (performance.now() - t < 150) {}
+      }
+      return out;
+    });
+    try {
+      const r = runScript({ name: "quick", source: "return 1;" }, {}, createVisitorState(), { timeoutMs: 100 });
+      expect(spy).toHaveBeenCalled();
+      expect(r.error).toBeUndefined();
+      expect(r.value).toBe(1);
+      expect(r.durationMs).toBeLessThan(100);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("names the whole budget in the timeout message", () => {

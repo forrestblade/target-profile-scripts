@@ -33,7 +33,8 @@ export interface RunOptions {
   /**
    * Wall-clock cap in ms for one script, independent of Target's instruction counter. Default 100.
    * It is one budget for the whole run: the body and its promise jobs, reading the return value,
-   * and describing what the script threw all come out of it.
+   * and describing what the script threw all come out of it. It starts when the script's
+   * own code starts, so the runner's setup of the context does not count.
    */
   timeoutMs?: number;
 }
@@ -187,6 +188,8 @@ function runBody(script: ProfileScript, request: RequestInput, sandbox: Sandbox,
   intrinsics.push(stringify, settleFn);
   install(sandbox, callHost);
   if (request.now !== undefined) pinClock(request.now);
+  // The budget is the script's: the setup above is ours and can be slow on a busy machine.
+  clock.start();
   return inContext(`(function () {\n${script.source}\n})()`, context, clock, `${script.name}.js`);
 }
 
@@ -338,8 +341,13 @@ function failed(name: string, error: Error, clock: Budget): RunResult {
 
 /** The one time budget of a run, shared by every call into the script's context. */
 class Budget {
-  private readonly started = performance.now();
+  private started = performance.now();
   constructor(readonly limitMs: number) {}
+
+  /** Starts the budget over, when the script's own code is about to run. */
+  start(): void {
+    this.started = performance.now();
+  }
 
   elapsed(): number {
     return performance.now() - this.started;

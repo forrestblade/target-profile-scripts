@@ -12,7 +12,7 @@ Values a script keeps with `user.setLocal` go back to it as they are, except obj
 
 ## Time
 
-Each run has one budget, `timeoutMs` (100 ms by default). Every call into the script's context gets what is left of it: the body with its promise jobs, reading the return value as JSON, and describing a thrown or rejected value. When it runs out the result is `Script execution timed out after <timeoutMs>ms`.
+Each run has one budget, `timeoutMs` (100 ms by default). Every call into the script's context gets what is left of it: the body with its promise jobs, reading the return value as JSON, and describing a thrown or rejected value. When it runs out the result is `Script execution timed out after <timeoutMs>ms`. The budget starts when the script's code starts: putting the sandbox objects in a fresh context is the runner's work and can be slow on a busy machine, so it does not count against the script.
 
 Two small overruns remain:
 
