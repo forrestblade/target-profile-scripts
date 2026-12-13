@@ -122,14 +122,14 @@ describe("CLI", () => {
     expect(lines[10].split(/\s+/)).toEqual(["9", "category", "3", "reactivated"]);
   });
 
-  it("reports a promise a script left rejected, once, without a stack trace", () => {
+  it("reports a promise a script left rejected as that script's error, without a stack trace", () => {
     const tmp = mkdtempSync(join(tmpdir(), "tps-cli-"));
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     const late = join(tmp, "late.js");
     writeFileSync(late, "Promise.reject(new Error('late'));\n(async function () { throw { get message() { for (;;) {} } }; })();\nreturn 1;\n");
     const result = cli("run", late, "--requests", "examples/requests.json");
     expect(result.status).toBe(1);
-    expect(result.stdout.split("\n")).toContain("   late -> 1");
-    expect(result.stderr).toBe("tps: a script left a rejected promise that nothing handled\n");
+    expect(result.stdout.split("\n")).toContain('   late -> ERROR script "late" left 2 promises rejected that nothing handled; the first: late');
+    expect(result.stderr).toBe("");
   });
 });

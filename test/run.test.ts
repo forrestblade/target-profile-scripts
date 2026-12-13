@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runScript } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
 
@@ -209,5 +209,134 @@ describe("runScript return values", () => {
     const { result } = run("JSON.stringify = function () { return '\"fake\"'; }; return { real: true };");
     expect(result.value).toEqual({ real: true });
     expect(run("JSON = null; return [1];").result.value).toEqual([1]);
+  });
+});
+
+/**
+ * Fails the test if a rejection from a script reaches the process; under Node's default
+ * mode that would crash a library caller. Vitest's own listener is set aside meanwhile,
+ * because it reads the rejected value, and a hostile value could hang it.
+ */
+function noLeakedRejections() {
+  let leaked = 0;
+  let others: NodeJS.UnhandledRejectionListener[] = [];
+  const listener = () => {
+    leaked += 1;
+  };
+  beforeEach(() => {
+    leaked = 0;
+    others = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", listener);
+  });
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", listener);
+    for (const other of others) process.on("unhandledRejection", other);
+    expect(leaked, "rejections that reached the process").toBe(0);
+  });
+}
+
+describe("runScript promises a script leaves rejected", () => {
+  noLeakedRejections();
+
+  const run = (source: string, timeoutMs = 2_000) => {
+    const state = createVisitorState({ late: "keep" });
+    return { result: runScript({ name: "late", source }, {}, state, { timeoutMs }), state };
+  };
+
+  it("reports one as an error result that names the script, and keeps the old attribute", () => {
+    const { result, state } = run("Promise.reject(new Error('gone')); return 1;");
+    expect(result.error).toBeInstanceOf(Error);
+    expect(result.error?.name).toBe("UnhandledPromiseRejection");
+    expect(result.error?.message).toBe('script "late" left a promise rejected that nothing handled: gone');
+    expect(result.value).toBeUndefined();
+    expect(state.attributes.late).toBe("keep");
+  });
+
+  it("catches rejections from async functions, derived promises and Promise.all", () => {
+    expect(run("(async function () { throw 'async'; })();").result.error?.message).toMatch(/: async$/);
+    expect(run("Promise.reject(1).then(function () {});").result.error?.message).toMatch(/rejected that nothing handled: 1$/);
+    expect(run("Promise.all([Promise.reject(2)]);").result.error?.message).toMatch(/: 2$/);
+    expect(run("Promise.reject(1); Promise.reject(2);").result.error?.message).toBe('script "late" left 2 promises rejected that nothing handled; the first: 1');
+  });
+
+  it("leaves handled rejections and pending promises alone", () => {
+    for (const source of [
+      "Promise.reject(1).catch(function () {}); return 1;",
+      "(async function () { try { await Promise.reject(1); } catch (e) {} })(); return 1;",
+      "Promise.all([Promise.reject(1)]).then(null, function () {}); return 1;",
+      "var p = Promise.reject(1); Promise.resolve().then(function () { p.catch(function () {}); }); return 1;",
+      "new Promise(function () {}); return 1;",
+    ]) {
+      const { result } = run(source);
+      expect(result.error, source).toBeUndefined();
+      expect(result.value, source).toBe(1);
+    }
+  });
+
+  it("does not hang on a rejection reason that cannot be read", () => {
+    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 200);
+    expect(result.error?.message).toBe('script "late" left a promise rejected that nothing handled: Script threw a value that cannot be read as text');
+  });
+
+  it("keeps a thrown error first and still absorbs the rejection", () => {
+    expect(run("Promise.reject(1); throw new Error('first');").result.error?.message).toBe("first");
+  });
+
+  it("absorbs a rejection left by a script that ran out of time", () => {
+    expect(run("Promise.reject(1); for (;;) {}", 100).result.error?.message).toMatch(/timed out/i);
+  });
+
+  it("catches a rejection left by a toJSON while the result is stored", () => {
+    const { result } = run("return { toJSON: function () { Promise.reject('json'); return 1; } };");
+    expect(result.error?.message).toMatch(/rejected that nothing handled: json$/);
+  });
+});
+
+describe("runScript time budget", () => {
+  noLeakedRejections();
+  // Spend most of the budget in the body, then hang in the next stage. One budget means
+  // the whole run ends near timeoutMs; three budgets (the old behaviour) end near 2-3x.
+  const busy = "var t = Date.now(); while (Date.now() - t < 250) {}";
+  const run = (source: string) => runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 300 });
+
+  it("counts reading the return value against the same budget", () => {
+    const r = run("return { toJSON: function () { for (;;) {} } };");
+    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 300ms");
+    expect(r.durationMs).toBeLessThan(450);
+  });
+
+  it("counts describing a thrown value against the same budget", () => {
+    const r = run("throw { get message() { for (;;) {} } };");
+    expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(r.durationMs).toBeLessThan(450);
+  });
+
+  it("counts reading a rejection reason against the same budget", () => {
+    const r = run("Promise.reject({ get message() { for (;;) {} } });");
+    expect(r.error?.message).toMatch(/cannot be read as text$/);
+    expect(r.durationMs).toBeLessThan(450);
+  });
+
+  it("names the whole budget in the timeout message", () => {
+    expect(runScript({ name: "loop", source: "for (;;) {}" }, {}, createVisitorState(), { timeoutMs: 30 }).error?.message).toBe(
+      "Script execution timed out after 30ms",
+    );
+  });
+});
+
+describe("runScript error messages", () => {
+  const message = (source: string) => runScript({ name: "m", source }, {}, createVisitorState(), { timeoutMs: 2_000 }).error?.message;
+
+  it("puts the circular-object message on one line", () => {
+    const m = message("var o = {}; o.self = o; return o;");
+    expect(m).not.toMatch(/\n/);
+    expect(m).toMatch(/^returned value cannot be stored: Converting circular structure to JSON --> starting at object with constructor 'Object' --- property 'self' closes the circle$/);
+  });
+
+  it("puts a script's own multi-line message on one line", () => {
+    expect(message("throw new Error('first\\n   second\\r\\nthird');")).toBe("first second third");
+    expect(message("throw 'a\\nb';")).toBe("a b");
   });
 });

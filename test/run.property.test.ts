@@ -61,6 +61,7 @@ describe("runScript on random scripts", () => {
         if (result.error) {
           expect(result.value).toBeUndefined();
           expect(result.error).toBeInstanceOf(Error);
+          expect(result.error.message).not.toMatch(/[\r\n]/);
         }
         if (result.value === undefined) expect(state.attributes.s).toEqual(before.s);
         else expect(state.attributes.s).toBe(result.value);
