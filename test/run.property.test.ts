@@ -104,6 +104,42 @@ describe("runScript on random scripts", () => {
     );
   });
 
+  it("keeps only plain data from whatever a script returns, or refuses it with an Error", () => {
+    const hostile = fc.constantFrom(
+      "{ toJSON: function () { throw new Error('inner'); } }",
+      "{ get x() { throw 1; } }",
+      "{ get x() { for (;;) {} } }",
+      "(function () { var o = {}; o.o = o; return o; })()",
+      "1n",
+      "{ n: 2n }",
+      "Symbol('s')",
+      "function () {}",
+      "new Proxy({}, { ownKeys: function () { throw 1; } })",
+      "new Proxy([], { get: function () { for (;;) {} } })",
+      "{ toJSON: function () { return undefined; } }",
+      "new Date(0)",
+    );
+    const value = fc.oneof(expr, hostile, fc.tuple(expr, hostile).map(([e, h]) => `[${e}, ${h}]`));
+    fc.assert(
+      fc.property(value, request, (returned, req) => {
+        const state = createVisitorState();
+        const result = runScript({ name: "s", source: `return ${returned};` }, req, state, { timeoutMs: 50 });
+        if (result.error) {
+          expect(result.error).toBeInstanceOf(Error);
+          expect(state.attributes.s).toBeUndefined();
+          return;
+        }
+        expect(state.attributes.s).toBe(result.value);
+        if (result.value !== null && typeof result.value === "object") {
+          expect(JSON.parse(JSON.stringify(result.value))).toEqual(result.value);
+        } else {
+          expect(result.value === null || ["undefined", "string", "number", "boolean"].includes(typeof result.value)).toBe(true);
+        }
+      }),
+      { numRuns: 200 },
+    );
+  });
+
   it("does not change the request it was given", () => {
     fc.assert(
       fc.property(es5Script, request, visitor, (source, req, state) => {
