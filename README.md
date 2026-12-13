@@ -26,6 +26,7 @@ A local test harness and 12 reusable Adobe Target profile scripts. Run scripts a
 | `deviceClass` | `phone`, `tablet` or `desktop` |
 | `engagementSegment` | `new`, `active`, `returning` or `reactivated`, judged per session |
 | `qaFlag` | the `adobeQA` token for the session the tester arrived in |
+| `trafficBucket` | a random 0-99 kept for the visitor, for mutually exclusive activities |
 | `loyaltyTier` | an allowlisted tier sent from signed-in pages, remembered elsewhere |
 
 ## Install

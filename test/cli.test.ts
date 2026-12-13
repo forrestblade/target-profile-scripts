@@ -105,6 +105,7 @@ describe("CLI", () => {
       loyaltyTier: "gold",
       purchaseCount: 2,
       regionBucket: "south",
+      trafficBucket: expect.any(Number),
       visitCount: 3,
     });
   });

@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { Journey } from "../../src/simulate.js";
+import { script } from "../helpers.js";
+
+const bucket = script("trafficBucket");
+
+describe("trafficBucket", () => {
+  it("picks a bucket once and keeps it across requests and sessions", () => {
+    const sim = new Journey().hit("home").hit("pdp").days(5).session().hit("home").run([bucket]);
+    expect(sim.errors).toEqual([]);
+    const values = sim.steps.map((s) => s.attributes.trafficBucket);
+    expect(new Set(values).size).toBe(1);
+    expect(Number.isInteger(values[0])).toBe(true);
+  });
+
+  it("spreads visitors evenly over 0-99", () => {
+    const counts = [0, 0, 0, 0];
+    const visitors = 800;
+    for (let v = 0; v < visitors; v++) {
+      const value = new Journey().hit("home").run([bucket]).state.attributes.trafficBucket as number;
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThanOrEqual(99);
+      counts[Math.floor(value / 25)] += 1;
+    }
+    // Each quarter should hold about 200 (standard deviation about 12); 140 is 5 below.
+    for (const c of counts) expect(c).toBeGreaterThan(140);
+  });
+
+  it("replaces a stored value that is not a whole number 0-99", () => {
+    for (const bad of [100, -1, 12.5, "12", null]) {
+      const value = new Journey().hit("home").run([bucket], { initialAttributes: { trafficBucket: bad } }).state.attributes.trafficBucket;
+      expect(value).not.toBe(bad);
+      expect(Number.isInteger(value)).toBe(true);
+    }
+    expect(new Journey().hit("home").run([bucket], { initialAttributes: { trafficBucket: 42 } }).state.attributes.trafficBucket).toBe(42);
+  });
+});
