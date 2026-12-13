@@ -1,0 +1,176 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+import { main } from "../src/command.js";
+
+// The same command line as test/cli.test.ts, run in this process so coverage sees it.
+const root = (p: string) => fileURLToPath(new URL(`../${p}`, import.meta.url));
+const tmp = mkdtempSync(join(tmpdir(), "tps-command-"));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+function file(name: string, text: string): string {
+  const path = join(tmp, name);
+  writeFileSync(path, text);
+  return path;
+}
+
+function tps(...argv: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = main(argv, { out: (l) => out.push(l), err: (l) => err.push(l) });
+  return { code, stdout: out.join("\n"), stderr: err.join("\n") };
+}
+
+const visitCount = root("scripts/visitCount.js");
+const purchaseCount = root("scripts/purchaseCount.js");
+const requests = root("examples/requests.json");
+const throws = file("throws.js", "if (mbox.name == 'orderConfirmPage') { throw new Error('boom'); }\nreturn 1;\n");
+
+describe("main", () => {
+  it("prints usage on stderr and exits 2 with no command", () => {
+    const r = tps();
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("tps lint <script.js>");
+    expect(r.stdout).toBe("");
+  });
+
+  it("prints help and the version on stdout", () => {
+    expect(tps("-h")).toMatchObject({ code: 0, stderr: "" });
+    expect(tps("-h").stdout).toContain("--requests <file>");
+    expect(tps("-v").stdout).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it("rejects unknown options and commands with exit 2", () => {
+    expect(tps("--nope")).toMatchObject({ code: 2 });
+    expect(tps("--nope").stderr).toContain("Unknown option");
+    expect(tps("frobnicate").stderr).toContain("unknown command: frobnicate");
+  });
+
+  describe("lint", () => {
+    it("needs at least one file", () => {
+      expect(tps("lint")).toMatchObject({ code: 2 });
+    });
+
+    it("reports ok scripts with their size and estimate", () => {
+      const r = tps("lint", visitCount);
+      expect(r.code).toBe(0);
+      expect(r.stdout).toMatch(/^ok {3}visitCount {2}\d+ chars, ~\d+ instructions, 0 errors, 0 warnings$/);
+      expect(r.stdout).not.toContain("all ");
+    });
+
+    it("lists each problem with rule and position and exits 1", () => {
+      const r = tps("lint", root("test/fixtures/non-es5.js"));
+      expect(r.code).toBe(1);
+      expect(r.stdout).toMatch(/^FAIL non-es5/);
+      expect(r.stdout).toMatch(/^ {2}error {3}es5-syntax .*\(\d+:\d+\)$/m);
+    });
+
+    it("prints a warning without a position and still exits 0", () => {
+      const long = file("tooLong.js", `var s = "${"x".repeat(2100)}";\nreturn s.length;\n`);
+      const r = tps("lint", long);
+      expect(r.code).toBe(0);
+      expect(r.stdout).toMatch(/^ok {3}tooLong .*1 warnings$/m);
+      expect(r.stdout).toMatch(/^ {2}warning max-length .*\S$/m);
+      expect(r.stdout).not.toMatch(/max-length.*\(\d+:\d+\)/);
+    });
+
+    it("prints account-wide problems when there are too many scripts", () => {
+      const r = tps("lint", ...Array<string>(301).fill(visitCount));
+      expect(r.code).toBe(0);
+      expect(r.stdout).toMatch(/^all 301 scripts {2}~\d+ instructions per mbox call$/m);
+      expect(r.stdout).toMatch(/^ {2}warning max-active-scripts/m);
+    });
+
+    it("reports a missing script in one line", () => {
+      const r = tps("lint", join(tmp, "missing.js"));
+      expect(r.code).toBe(2);
+      expect(r.stderr).toMatch(/^tps: cannot read script: /);
+    });
+  });
+
+  describe("run", () => {
+    it("needs scripts and --requests", () => {
+      expect(tps("run", visitCount).code).toBe(2);
+      expect(tps("run", "--requests", requests).code).toBe(2);
+    });
+
+    it("prints every request, every script result and the final attributes", () => {
+      const r = tps("run", purchaseCount, "--requests", requests);
+      expect(r.code).toBe(0);
+      const lines = r.stdout.split("\n");
+      expect(lines[0]).toBe("#1 home  https://shop.example.com/?utm_campaign=spring");
+      expect(lines[1]).toBe("   purchaseCount -> 0");
+      expect(lines).toContain("   purchaseCount -> 1");
+      expect(lines.at(-1)).toBe('final user.*: {"purchaseCount":2}');
+    });
+
+    it("says (no change) when a script returns nothing", () => {
+      const quiet = file("quiet.js", "if (mbox.name == 'home') { return 'seen'; }\n");
+      const r = tps("run", quiet, "--requests", requests);
+      expect(r.stdout.split("\n").slice(0, 4)).toEqual([
+        "#1 home  https://shop.example.com/?utm_campaign=spring",
+        "   quiet -> \"seen\"",
+        "#2 orderConfirmPage  ",
+        "   quiet -> (no change)",
+      ]);
+    });
+
+    it("names a request without an mbox", () => {
+      const r = tps("run", visitCount, "--requests", file("nombox.json", '[{ "user": { "isNewSession": true } }]'));
+      expect(r.stdout.split("\n")[0]).toBe("#1 (no mbox)  ");
+      const t = tps("run", visitCount, "--requests", file("nombox2.json", "[{}]"), "--table");
+      expect(t.stdout).toContain("(no mbox)");
+    });
+
+    it("prints script errors inline and exits 1", () => {
+      const r = tps("run", throws, "--requests", requests);
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("   throws -> ERROR boom");
+    });
+
+    it("marks errors in the table and lists them on stderr", () => {
+      const r = tps("run", throws, visitCount, "--requests", requests, "--table");
+      expect(r.code).toBe(1);
+      const rows = r.stdout.split("\n").map((l) => l.split(/\s+/));
+      expect(rows[0]).toEqual(["#", "mbox", "throws", "visitCount"]);
+      expect(rows[2]).toEqual(["1", "home", "1", "1"]);
+      expect(rows[3]).toEqual(["2", "orderConfirmPage", "ERROR", "1"]);
+      expect(r.stderr.split("\n")).toEqual(["#2 throws: boom", "#3 throws: boom", "#4 throws: boom"]);
+    });
+
+    it("leaves a table cell empty until a script sets a value and shows objects as JSON", () => {
+      const obj = file("obj.js", "if (mbox.name == 'home') { return; }\nreturn { n: 1 };\n");
+      const r = tps("run", obj, "--requests", requests, "--table");
+      const lines = r.stdout.split("\n");
+      expect(lines[2].trimEnd()).toBe("1  home");
+      expect(lines[3]).toContain('{"n":1}');
+    });
+
+    it("prints only the final attributes with --json", () => {
+      const r = tps("run", purchaseCount, "--requests", requests, "--json");
+      expect(JSON.parse(r.stdout)).toEqual({ purchaseCount: 2 });
+    });
+
+    it("checks --lifetime", () => {
+      for (const bad of ["0", "-3", "soon"]) {
+        const r = tps("run", visitCount, "--requests", requests, `--lifetime=${bad}`);
+        expect(r.code).toBe(2);
+        expect(r.stderr).toBe(`tps: --lifetime needs a number of days above 0, got ${bad}`);
+      }
+      expect(tps("run", visitCount, "--requests", requests, "--lifetime", "14", "--json").code).toBe(0);
+    });
+
+    it("reports a requests file that is missing, not JSON or not an array", () => {
+      expect(tps("run", visitCount, "--requests", join(tmp, "none.json")).stderr).toMatch(/^tps: cannot read requests: /);
+      const bad = file("bad.json", "[{");
+      expect(tps("run", visitCount, "--requests", bad).stderr).toContain(`tps: ${bad} is not valid JSON: `);
+      const obj = file("obj.json", "{}");
+      expect(tps("run", visitCount, "--requests", obj)).toMatchObject({
+        code: 2,
+        stderr: `tps: ${obj} must hold a JSON array of requests`,
+      });
+    });
+  });
+});
