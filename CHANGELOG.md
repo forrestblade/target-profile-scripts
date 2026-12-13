@@ -4,6 +4,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- `tps run` no longer crashes or hangs on what a script returns. An object or array is turned into JSON inside the script's context, with the `JSON.stringify` it started with and under its time limit, and kept as plain data (a `Date` becomes its ISO string). A BigInt, symbol or function, a cycle, or a `toJSON`, getter or Proxy trap that throws or never returns is reported as `returned value cannot be stored: <reason>`, and the old `user.<name>` stays. Before, a throwing `toJSON`, a cycle or a BigInt crashed the command and a getter that never returned hung it.
+- Promise jobs a script queues run before `runScript` returns and count against its time limit. Before, a `.then` callback ran after the runner had returned, so one that never returned hung `tps run`.
+- `tps run` reports a promise a script left rejected with one line on stderr and exit code 1, instead of Node's stack trace and crash.
+
 ## [0.1.0] - not yet released
 
 First release. Nothing was published before it, so everything is listed as added, including the fixes made before release.

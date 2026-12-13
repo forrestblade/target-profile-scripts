@@ -29,7 +29,10 @@ export interface RequestInput {
 }
 
 export interface RunOptions {
-  /** Wall-clock cap for one script, independent of Target's instruction counter. */
+  /**
+   * Wall-clock cap in ms for one script, independent of Target's instruction counter. Default 100.
+   * Reading its return value, and describing what it threw, each get the same cap again.
+   */
   timeoutMs?: number;
 }
 

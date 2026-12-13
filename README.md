@@ -101,7 +101,7 @@ $ echo $?
 
 ### tps run
 
-Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
+Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. An object or array is kept as the JSON it turns into (a `Date` becomes its ISO string). A return value that is not JSON data (a BigInt, a symbol, a function, a cycle) or that throws or runs past the time limit while being read (a `toJSON`, a getter, a Proxy) is reported as `ERROR returned value cannot be stored: <reason>` and the old value stays. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
 
 ```console
 $ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests examples/requests.json
