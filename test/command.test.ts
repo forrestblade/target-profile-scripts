@@ -194,6 +194,24 @@ describe("main", () => {
       expect(r.stdout).toContain("loop -> ERROR Script execution timed out after 7ms");
     });
 
+    it("reports a request of the wrong shape in one line instead of crashing", () => {
+      const cases: [string, string][] = [
+        ["[null]", "request #1 must be an object"],
+        ['[{}, {"user": null}]', "request #2 has user null; it must be an object"],
+        ['[{"mbox": "home"}]', 'request #1 has mbox "home"; it must be an object'],
+        ['[{"now": "today"}]', 'request #1 has now "today"; it must be a number'],
+        ['[{"mbox": {"params": null}}]', "request #1 has mbox.params null; it must be an object"],
+        ['[{"user": {"activeCampaigns": 5}}]', "request #1 has user.activeCampaigns 5; it must be an array"],
+      ];
+      for (const [json, problem] of cases) {
+        const path = file("shape.json", json);
+        const r = tps("run", visitCount, "--requests", path);
+        expect(r.code, json).toBe(2);
+        expect(r.stderr, json).toBe(`tps: ${path}: ${problem}`);
+        expect(r.stdout, json).toBe("");
+      }
+    });
+
     it("reports a requests file that is missing, not JSON or not an array", () => {
       expect(tps("run", visitCount, "--requests", join(tmp, "none.json")).stderr).toMatch(/^tps: cannot read requests: /);
       const bad = file("bad.json", "[{");

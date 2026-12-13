@@ -59,7 +59,44 @@ function readRequests(file: string): RequestInput[] {
     throw new InputError(`${file} is not valid JSON: ${(err as Error).message}`);
   }
   if (!Array.isArray(data)) throw new InputError(`${file} must hold a JSON array of requests`);
+  data.forEach((request, i) => {
+    const problem = requestProblem(request);
+    if (problem) throw new InputError(`${file}: request #${i + 1} ${problem}`);
+  });
   return data as RequestInput[];
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** What is wrong with the shape of one request, or undefined. Checks the fields the runner reads. */
+function requestProblem(request: unknown): string | undefined {
+  if (!isObject(request)) return "must be an object";
+  const fields: [string, (v: unknown) => boolean, string][] = [
+    ["mbox", isObject, "an object"],
+    ["page", (v) => typeof v === "string", "a string"],
+    ["landing", (v) => typeof v === "string", "a string"],
+    ["referrer", (v) => typeof v === "string", "a string"],
+    ["profile", isObject, "an object"],
+    ["user", isObject, "an object"],
+    ["crs", isObject, "an object"],
+    ["now", (v) => typeof v === "number" && Number.isFinite(v), "a number"],
+  ];
+  for (const [name, ok, what] of fields) {
+    if (request[name] !== undefined && !ok(request[name])) return `has ${name} ${JSON.stringify(request[name])}; it must be ${what}`;
+  }
+  const nested: [Record<string, unknown> | undefined, string, string, (v: unknown) => boolean, string][] = [
+    [request.mbox as Record<string, unknown> | undefined, "mbox", "name", (v) => typeof v === "string", "a string"],
+    [request.mbox as Record<string, unknown> | undefined, "mbox", "params", isObject, "an object"],
+    [request.profile as Record<string, unknown> | undefined, "profile", "params", isObject, "an object"],
+    [request.user as Record<string, unknown> | undefined, "user", "headers", isObject, "an object"],
+    [request.user as Record<string, unknown> | undefined, "user", "activeCampaigns", Array.isArray, "an array"],
+    [request.user as Record<string, unknown> | undefined, "user", "activeActivities", Array.isArray, "an array"],
+    [request.user as Record<string, unknown> | undefined, "user", "categoryAffinities", Array.isArray, "an array"],
+  ];
+  for (const [parent, pname, name, ok, what] of nested) {
+    if (parent?.[name] !== undefined && !ok(parent[name])) return `has ${pname}.${name} ${JSON.stringify(parent[name])}; it must be ${what}`;
+  }
+  return undefined;
 }
 
 /** One row per request, one column per script, showing user.* after that request. */
