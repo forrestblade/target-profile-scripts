@@ -134,18 +134,20 @@ export function runScript(
   );
 
   const timeoutMs = options.timeoutMs ?? 100;
-  // Taken before the script runs, so a script that replaces JSON cannot change how its result is stored.
-  const stringify = vm.runInContext("JSON.stringify", context) as unknown;
   const started = performance.now();
+  let stringify: unknown;
   let returned: unknown;
   try {
     if (request.now !== undefined) {
       vm.runInContext(FIXED_CLOCK_PRELUDE, context)(request.now);
     }
-    returned = vm.runInContext(`(function () {\n${script.source}\n})()`, context, {
+    // JSON.stringify is read before the body runs, so a script that replaces JSON
+    // cannot change how its result is stored. Same call, so no extra round trip.
+    const pair = vm.runInContext(`[JSON.stringify, (function () {\n${script.source}\n})()]`, context, {
       filename: `${script.name}.js`,
       timeout: timeoutMs,
-    });
+    }) as [unknown, unknown];
+    [stringify, returned] = [pair[0], pair[1]];
   } catch (e) {
     return { name: script.name, value: undefined, error: toError(e, context, timeoutMs), durationMs: performance.now() - started };
   }
