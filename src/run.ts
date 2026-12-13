@@ -136,22 +136,49 @@ export function runScript(
     }
     return { name: script.name, value, durationMs: performance.now() - started };
   } catch (e) {
-    return { name: script.name, value: undefined, error: toError(e), durationMs: performance.now() - started };
+    return { name: script.name, value: undefined, error: toError(e, context, options.timeoutMs ?? 100), durationMs: performance.now() - started };
   }
 }
 
+// Reads name, message and stack of whatever a script threw, inside the script's
+// own context and under its time limit: a thrown value can be an object with no
+// prototype, a toString that throws, or a getter that never returns, and none
+// of those may break or hang the runner. Only strings come back out.
+const DESCRIBE_THROWN = `(function (e) {
+  function text(read) {
+    try { var v = read(); return typeof v === "string" ? v : undefined; } catch (_) { return undefined; }
+  }
+  var message, name, stack;
+  if (e !== null && (typeof e === "object" || typeof e === "function")) {
+    message = text(function () { return e.message; });
+    if (message !== undefined) {
+      name = text(function () { return e.name; });
+      stack = text(function () { return e.stack; });
+    }
+  }
+  if (message === undefined) message = text(function () { return String(e); });
+  return [message, name, stack];
+})(__tpsThrown)`;
+
 /**
  * Errors thrown by a script come from the sandbox's realm, so `instanceof Error`
- * is false for them; copy name, message and stack instead of stringifying.
+ * is false for them; copy name, message and stack instead of stringifying in
+ * this realm. Errors from this realm (the time limit) pass through.
  */
-function toError(e: unknown): Error {
+function toError(e: unknown, context: vm.Context, timeoutMs: number): Error {
   if (e instanceof Error) return e;
-  if (e !== null && typeof e === "object" && typeof (e as { message?: unknown }).message === "string") {
-    const source = e as { name?: unknown; message: string; stack?: unknown };
-    const error = new Error(source.message);
-    if (typeof source.name === "string") error.name = source.name;
-    if (typeof source.stack === "string") error.stack = source.stack;
-    return error;
+  let described: [string | undefined, string | undefined, string | undefined] = [undefined, undefined, undefined];
+  try {
+    context.__tpsThrown = e;
+    described = vm.runInContext(DESCRIBE_THROWN, context, { timeout: timeoutMs }) as typeof described;
+  } catch {
+    // The description itself timed out; fall through to the generic message.
+  } finally {
+    delete context.__tpsThrown;
   }
-  return new Error(String(e));
+  const [message, name, stack] = described;
+  const error = new Error(message ?? "Script threw a value that cannot be read as text");
+  if (name !== undefined) error.name = name;
+  if (stack !== undefined) error.stack = stack;
+  return error;
 }

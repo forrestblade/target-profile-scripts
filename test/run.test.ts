@@ -94,6 +94,19 @@ describe("runScript", () => {
     expect(r.error?.message).toBe("plain");
   });
 
+  it("wraps thrown values that cannot be turned into text without throwing itself", () => {
+    const run = (source: string) => runScript({ name: "bad", source }, {}, createVisitorState(), { timeoutMs: 50 });
+    expect(run("throw Object.create(null);").error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(run("throw { toString: function () { throw 1; } };").error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(run("throw { get message() { throw 1; } };").error?.message).toBe("[object Object]");
+    expect(run("throw { message: 'm', name: 'Custom' };").error).toMatchObject({ message: "m", name: "Custom" });
+  });
+
+  it("does not hang on a thrown value whose getter never returns", () => {
+    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 50 });
+    expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
+  });
+
   it("stops a runaway loop", () => {
     const r = runScript({ name: "loop", source: "while (true) {}" }, {}, createVisitorState(), { timeoutMs: 20 });
     expect(r.error?.message).toMatch(/timed out/i);

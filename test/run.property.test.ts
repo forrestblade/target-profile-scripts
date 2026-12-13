@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { runScript, type RequestInput, type RunResult } from "../src/run.js";
 import { simulate } from "../src/simulate.js";
 import { createVisitorState, type VisitorState } from "../src/user.js";
-import { es5Script, request } from "./arbitraries.js";
+import { es5Script, expr, request } from "./arbitraries.js";
 import { script } from "./helpers.js";
 
 // A generous wall-clock cap: these properties are about results, and a busy CI
@@ -76,6 +76,30 @@ describe("runScript on random scripts", () => {
         const a = outcome(runScript({ name: "s", source }, req, first, options), first);
         const b = outcome(runScript({ name: "s", source }, req, second, options), second);
         expect(b).toEqual(a);
+      }),
+    );
+  });
+
+  it("turns whatever a script throws into an Error, without throwing itself", () => {
+    const thrown = fc.oneof(
+      expr,
+      fc.constantFrom(
+        "Object.create(null)",
+        "{ toString: function () { throw new Error('inner'); } }",
+        "{ get message() { throw new Error('inner'); } }",
+        "{ message: 'plain object' }",
+        "{ name: 7, message: 'odd name', stack: {} }",
+        "new TypeError('typed')",
+        "undefined",
+      ),
+    );
+    fc.assert(
+      fc.property(thrown, fc.boolean(), request, (value, inside, req) => {
+        const source = inside ? `try { throw 1; } finally { throw ${value}; }` : `throw ${value};`;
+        const result = runScript({ name: "s", source }, req, createVisitorState(), options);
+        expect(result.error).toBeInstanceOf(Error);
+        expect(typeof result.error!.message).toBe("string");
+        expect(typeof result.error!.name).toBe("string");
       }),
     );
   });
