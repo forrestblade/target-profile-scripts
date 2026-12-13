@@ -136,7 +136,22 @@ export function runScript(
     }
     return { name: script.name, value, durationMs: performance.now() - started };
   } catch (e) {
-    const error = e instanceof Error ? e : new Error(String(e));
-    return { name: script.name, value: undefined, error, durationMs: performance.now() - started };
+    return { name: script.name, value: undefined, error: toError(e), durationMs: performance.now() - started };
   }
+}
+
+/**
+ * Errors thrown by a script come from the sandbox's realm, so `instanceof Error`
+ * is false for them; copy name, message and stack instead of stringifying.
+ */
+function toError(e: unknown): Error {
+  if (e instanceof Error) return e;
+  if (e !== null && typeof e === "object" && typeof (e as { message?: unknown }).message === "string") {
+    const source = e as { name?: unknown; message: string; stack?: unknown };
+    const error = new Error(source.message);
+    if (typeof source.name === "string") error.name = source.name;
+    if (typeof source.stack === "string") error.stack = source.stack;
+    return error;
+  }
+  return new Error(String(e));
 }

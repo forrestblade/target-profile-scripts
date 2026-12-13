@@ -79,6 +79,21 @@ describe("runScript", () => {
     expect(state.attributes.bad).toBe("keep");
   });
 
+  it("keeps the name and message of an error thrown in the script", () => {
+    const r = runScript({ name: "bad", source: "throw new TypeError('boom');" }, {}, createVisitorState());
+    expect(r.error).toBeInstanceOf(Error);
+    expect(r.error?.name).toBe("TypeError");
+    expect(r.error?.message).toBe("boom");
+    const ref = runScript({ name: "bad", source: "return undefinedVariable + 1;" }, {}, createVisitorState());
+    expect(ref.error?.name).toBe("ReferenceError");
+    expect(ref.error?.message).toBe("undefinedVariable is not defined");
+  });
+
+  it("wraps a thrown value that is not an error", () => {
+    const r = runScript({ name: "bad", source: "throw 'plain';" }, {}, createVisitorState());
+    expect(r.error?.message).toBe("plain");
+  });
+
   it("stops a runaway loop", () => {
     const r = runScript({ name: "loop", source: "while (true) {}" }, {}, createVisitorState(), { timeoutMs: 20 });
     expect(r.error?.message).toMatch(/timed out/i);
