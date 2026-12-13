@@ -138,8 +138,7 @@ export function runScript(
   );
 
   const clock = new Budget(options.timeoutMs ?? 100);
-  // Filled before the body runs, so the script cannot replace what goes in:
-  // [JSON.stringify, the function that settles its promises].
+  // [JSON.stringify, the function that settles its promises], read before the body runs.
   const intrinsics: unknown[] = [];
   const promises = trackPromises();
   let error: Error | undefined;
@@ -179,23 +178,12 @@ export function runScript(
 
 /** Pins the clock if asked, then runs the body and returns what it returned. */
 function runBody(script: ProfileScript, request: RequestInput, context: vm.Context, clock: Budget, intrinsics: unknown[]): unknown {
-  if (request.now !== undefined) {
-    (inContext(FIXED_CLOCK_PRELUDE, context, clock) as (now: number) => void)(request.now);
-  }
-  // A name the script cannot guess, removed from the global object before the body runs.
-  // Same call as the body, so no extra round trip.
-  const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
-  try {
-    context[slot] = intrinsics;
-    return inContext(
-      `(function (out) { delete globalThis.${slot}; out[0] = JSON.stringify; out[1] = ${SETTLE}; })(${slot}), (function () {\n${script.source}\n})()`,
-      context,
-      clock,
-      `${script.name}.js`,
-    );
-  } finally {
-    delete context[slot];
-  }
+  // Only this module's code runs here, before the script exists, so it needs no time
+  // limit (a limit costs a watchdog thread per call). What it reads, the script cannot replace.
+  const [stringify, settleFn, pinClock] = vm.runInContext(`[JSON.stringify, ${SETTLE}, ${FIXED_CLOCK_PRELUDE}]`, context) as [unknown, unknown, (now: number) => void];
+  intrinsics.push(stringify, settleFn);
+  if (request.now !== undefined) pinClock(request.now);
+  return inContext(`(function () {\n${script.source}\n})()`, context, clock, `${script.name}.js`);
 }
 
 /**
@@ -238,26 +226,32 @@ const SETTLE_FLOOR_MS = 20;
 
 /**
  * Handles every unchained promise and returns the reasons of the ones that were
- * rejected. With `read` false (the run already failed, maybe on time) only marks
- * them handled and runs no more of the script's jobs. Marking gets at least
- * SETTLE_FLOOR_MS even when the budget is spent; it takes microseconds, but a
- * 1 ms limit can fire before it starts on a busy machine. It runs script code only for a promise the script
- * froze and whose prototype chain has a `constructor` getter; if that never
- * returns, this throws the timeout error and the promises not yet marked can
- * still reach the process.
+ * rejected. With `read` it marks them in the script's context, whose job queue
+ * then drains and runs the handlers, in one call. Without it (the run already
+ * failed, maybe on time) it only marks them, from another context, and runs no
+ * more of the script's jobs.
+ *
+ * Marking takes microseconds, so it gets at least SETTLE_FLOOR_MS even when the
+ * budget is spent: a 1 ms limit can fire before it starts on a busy machine. It
+ * runs script code only for a promise the script froze and whose prototype chain
+ * has a `constructor` getter; if that never returns, this throws the timeout
+ * error and the promises not yet marked can still reach the process.
  */
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): unknown[] {
   const reasons: unknown[] = [];
   if (typeof fn !== "function" || promises.length === 0) return reasons;
+  const timeout = Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed()));
+  const slot = read ? `__tps_${randomUUID().replaceAll("-", "")}` : "call";
+  const where = read ? context : caller;
   try {
-    caller.call = [fn, promises, reasons];
-    CALL.runInContext(caller, { timeout: Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed())) });
+    where[slot] = [fn, promises, reasons];
+    if (read) vm.runInContext(`${slot}[0](${slot}[1], ${slot}[2])`, context, { timeout });
+    else CALL.runInContext(caller, { timeout });
   } catch (e) {
     throw (e as { code?: unknown } | null)?.code === TIMEOUT ? clock.timedOut() : e;
   } finally {
-    delete caller.call;
+    delete where[slot];
   }
-  if (read) inContext("void 0", context, clock);
   return reasons;
 }
 
