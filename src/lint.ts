@@ -188,13 +188,33 @@ function simpleLoopIterations(forNode: Node): number | null {
   });
   if (counterChanged) return null;
 
-  if (update.operator === "++" && (test.operator === "<" || test.operator === "<=")) {
-    return Math.max(0, test.operator === "<" ? Math.ceil(to - from) : Math.floor(to - from) + 1);
+  const step = update.operator === "++" ? 1 : -1;
+  const op = test.operator as string;
+  if (step === 1 ? op !== "<" && op !== "<=" : op !== ">" && op !== ">=") return null;
+  return countSteps(from, to, step, op);
+}
+
+/** Loops spanning up to this many steps are counted by stepping; longer ones by arithmetic. */
+const STEP_COUNT_LIMIT = 100_000;
+
+/**
+ * Iterations of `for (i = from; i <op> to; i += step)`, or null when the counter
+ * stops moving (past 2^53, adding 1 changes nothing). Stepping with doubles is
+ * what Rhino does; subtracting the bounds is not exact for decimals
+ * (16.1 - 2.1 is 14.000000000000002, which rounds up to 15 iterations).
+ */
+function countSteps(from: number, to: number, step: 1 | -1, op: string): number | null {
+  const holds = (i: number) => (op === "<" ? i < to : op === "<=" ? i <= to : op === ">" ? i > to : i >= to);
+  if (!(Math.abs(to - from) <= STEP_COUNT_LIMIT)) {
+    const span = step * (to - from);
+    return Math.max(0, op.length === 1 ? Math.ceil(span) : Math.floor(span) + 1);
   }
-  if (update.operator === "--" && (test.operator === ">" || test.operator === ">=")) {
-    return Math.max(0, test.operator === ">" ? Math.ceil(from - to) : Math.floor(from - to) + 1);
+  let n = 0;
+  for (let i = from; holds(i); i += step) {
+    if (i + step === i) return null;
+    n += 1;
   }
-  return null;
+  return n;
 }
 
 /**

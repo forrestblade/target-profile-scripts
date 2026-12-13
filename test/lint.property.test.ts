@@ -157,12 +157,26 @@ describe("loop iteration limit at the boundary", () => {
     update: fc.constantFrom("i++", "++i", "i--", "--i"),
     declare: fc.boolean(),
   });
+  // Bounds with the same fraction, such as 2.1 and 16.1: the difference of two
+  // decimals is not exact in doubles, so this is where counting by subtraction slips.
+  const sameFraction = fc
+    .tuple(fc.integer({ min: -60, max: 60 }), fc.integer({ min: -60, max: 60 }), fc.integer({ min: 1, max: 99 }))
+    .map(([a, b, f]) => [(a * 100 + f) / 100, (b * 100 + f) / 100]);
+  const fractionHeader = fc
+    .tuple(sameFraction, fc.boolean(), fc.boolean(), fc.boolean())
+    .map(([[low, high], inclusive, up, declare]) => ({
+      start: up ? Math.min(low, high) : Math.max(low, high),
+      end: up ? Math.max(low, high) : Math.min(low, high),
+      test: (up ? "<" : ">") + (inclusive ? "=" : ""),
+      update: up ? "i++" : "i--",
+      declare,
+    }));
   const header = (h: { start: number; end: number; test: string; update: string; declare: boolean }) =>
     `for (${h.declare ? "var " : ""}i = ${literal(h.start)}; i ${h.test} ${literal(h.end)}; ${h.update}) { BODY }`;
 
   it("counts a literal-bound for loop exactly: no warning at its real count, a warning one below", () => {
     fc.assert(
-      fc.property(loopHeader, (h) => {
+      fc.property(fc.oneof(loopHeader, fractionHeader), (h) => {
         const loop = header(h);
         const real = realIterations(loop);
         const source = `${h.declare ? "" : "var i; "}var n = 0; ${loop.replace("BODY", "n++;")} return n;`;

@@ -81,6 +81,17 @@ if (mbox.name == 'orderThankyouPage') {
     expect(rules("for (var i = -'5'; i < 0; i++) {} return i;")).toContain("open-ended-loop");
   });
 
+  it("counts decimal bounds the way the engine steps through them", () => {
+    // 16.1 - 2.1 is 14.000000000000002 in doubles; the loop runs 14 times, not 15.
+    expect(rules("for (var i = 2.1; i < 16.1; i++) {} return i;", { maxLoopIterations: 14 })).not.toContain("loop-iterations");
+    expect(rules("for (var i = 2.1; i < 16.1; i++) {} return i;", { maxLoopIterations: 13 })).toContain("loop-iterations");
+    expect(rules("for (var i = 0.57; i >= -0.43; i--) {} return i;", { maxLoopIterations: 1 })).not.toContain("loop-iterations");
+    // Past 2^53 adding 1 does not move the counter, so the loop never ends.
+    expect(rules("for (var i = 9007199254740992; i < 9007199254740994; i++) {} return i;")).toContain("open-ended-loop");
+    // Spans too long to step through are still counted.
+    expect(lint("for (var i = 0; i < 1e9; i++) {} return i;").problems[0].message).toContain("1000000000 iterations");
+  });
+
   it("warns on recursion", () => {
     expect(rules("function f(n) { return n ? f(n - 1) : 0; } return f(3);")).toContain("recursion");
   });
