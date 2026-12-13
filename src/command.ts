@@ -16,6 +16,7 @@ Options for run:
   --json              print the final user.* attributes as JSON only
   --table             print user.* after every request as a table, one column per script
   --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
+  --timeout <ms>      time budget for each script on each request (default 100)
 `;
 
 /** Where the command line writes; the binary uses the console, tests capture it. */
@@ -102,7 +103,7 @@ function cmdLint(files: string[], io: Output): number {
   return failed ? 1 : 0;
 }
 
-function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string): number {
+function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string, timeout?: string): number {
   if (files.length === 0 || !requestsFile) {
     io.err(USAGE);
     return 2;
@@ -111,9 +112,13 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
   if (profileLifetimeDays !== undefined && !(profileLifetimeDays > 0)) {
     throw new InputError(`--lifetime needs a number of days above 0, got ${lifetime}`);
   }
+  const timeoutMs = timeout === undefined ? undefined : Number(timeout);
+  if (timeoutMs !== undefined && !(timeoutMs >= 1 && Number.isFinite(timeoutMs))) {
+    throw new InputError(`--timeout needs a number of milliseconds of at least 1, got ${timeout}`);
+  }
   const scripts = readScripts(files);
   const requests = readRequests(requestsFile);
-  const sim = simulate(scripts, requests, { profileLifetimeDays });
+  const sim = simulate(scripts, requests, { profileLifetimeDays, timeoutMs });
   if (json) {
     io.out(JSON.stringify(sim.state.attributes, null, 2));
   } else if (asTable) {
@@ -144,6 +149,7 @@ export function main(argv: string[], io: Output = consoleOutput): number {
         json: { type: "boolean", default: false },
         table: { type: "boolean", default: false },
         lifetime: { type: "string" },
+        timeout: { type: "string" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
       },
@@ -165,7 +171,7 @@ export function main(argv: string[], io: Output = consoleOutput): number {
   }
   try {
     if (command === "lint") return cmdLint(files, io);
-    if (command === "run") return cmdRun(io, files, values.requests, values.json ?? false, values.table ?? false, values.lifetime);
+    if (command === "run") return cmdRun(io, files, values.requests, values.json ?? false, values.table ?? false, values.lifetime, values.timeout);
   } catch (err) {
     if (err instanceof InputError) {
       io.err(`tps: ${err.message}`);

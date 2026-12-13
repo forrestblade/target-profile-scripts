@@ -101,7 +101,7 @@ $ echo $?
 
 ### tps run
 
-Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. An object or array is kept as the JSON it turns into (a `Date` becomes its ISO string). A return value that is not JSON data (a BigInt, a symbol, a function, a cycle) or that throws or runs past the time limit while being read (a `toJSON`, a getter, a Proxy) is reported as `ERROR returned value cannot be stored: <reason>` and the old value stays. So is a promise the script leaves rejected with nothing to handle it: `ERROR script "<name>" left a promise rejected that nothing handled: <reason>`. Each script gets one time budget of 100 ms for running, its promise jobs and the reading of what it returned or threw. Error messages are always one line. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
+Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. An object or array is kept as the JSON it turns into (a `Date` becomes its ISO string). A return value that is not JSON data (a BigInt, a symbol, a function, a cycle) or that throws or runs past the time limit while being read (a `toJSON`, a getter, a Proxy) is reported as `ERROR returned value cannot be stored: <reason>` and the old value stays. So is a promise the script leaves rejected with nothing to handle it: `ERROR script "<name>" left a promise rejected that nothing handled: <reason>`. Each script gets one time budget of 100 ms for running, its promise jobs and the reading of what it returned or threw; `--timeout <ms>` changes it. Error messages are always one line. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
 
 ```console
 $ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests examples/requests.json
@@ -124,6 +124,15 @@ final user.*: {"purchaseCount":2,"lifetimeOrderValue":24.99}
 
 ```console
 $ tps run scripts/purchaseCount.js --requests examples/requests.json --json
+{
+  "purchaseCount": 2
+}
+```
+
+`--timeout <ms>` sets each script's time budget, for a slow or busy machine:
+
+```console
+$ tps run scripts/purchaseCount.js --requests examples/requests.json --json --timeout 2000
 {
   "purchaseCount": 2
 }
@@ -180,11 +189,12 @@ Options for run:
   --json              print the final user.* attributes as JSON only
   --table             print user.* after every request as a table, one column per script
   --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
+  --timeout <ms>      time budget for each script on each request (default 100)
 $ tps --version
 0.1.0
 ```
 
-A missing file, a requests file that is not a JSON array, a bad `--lifetime`, an unknown option or command prints one line (plus the usage for the last two) and exits 2:
+A missing file, a requests file that is not a JSON array, a bad `--lifetime` or `--timeout`, an unknown option or command prints one line (plus the usage for the last two) and exits 2:
 
 ```console
 $ tps run scripts/visitCount.js --requests package.json

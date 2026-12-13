@@ -179,6 +179,18 @@ describe("main", () => {
       expect(tps("run", visitCount, "--requests", requests, "--lifetime", "14", "--json").code).toBe(0);
     });
 
+    it("checks --timeout and gives each script that budget", () => {
+      for (const bad of ["0", "-3", "soon", "Infinity"]) {
+        const r = tps("run", visitCount, "--requests", requests, `--timeout=${bad}`);
+        expect(r.code).toBe(2);
+        expect(r.stderr).toBe(`tps: --timeout needs a number of milliseconds of at least 1, got ${bad}`);
+      }
+      const loop = file("loop.js", "for (;;) {}\n");
+      const r = tps("run", loop, "--requests", requests, "--timeout", "7");
+      expect(r.code).toBe(1);
+      expect(r.stdout).toContain("loop -> ERROR Script execution timed out after 7ms");
+    });
+
     it("reports a requests file that is missing, not JSON or not an array", () => {
       expect(tps("run", visitCount, "--requests", join(tmp, "none.json")).stderr).toMatch(/^tps: cannot read requests: /);
       const bad = file("bad.json", "[{");

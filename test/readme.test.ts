@@ -49,7 +49,7 @@ const blocks = transcripts(readme);
 describe("README transcripts", () => {
   it("has transcripts for every command and option", () => {
     const commands = blocks.flat().map((s) => s.command);
-    for (const needle of ["tps lint ", "tps run ", "--requests", "--json", "--table", "--lifetime", "tps --help", "tps --version"]) {
+    for (const needle of ["tps lint ", "tps run ", "--requests", "--json", "--table", "--lifetime", "--timeout", "tps --help", "tps --version"]) {
       expect(commands.some((c) => c.includes(needle)), needle).toBe(true);
     }
   });
