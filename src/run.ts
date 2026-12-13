@@ -291,6 +291,8 @@ const CALL = new vm.Script("call[0](call[1], call[2])");
 // Runs nothing, so the script's context drains its job queue and nothing else.
 const DRAIN = new vm.Script("void 0");
 const SETTLE_FLOOR_MS = 20;
+/** The longest time-out Node's vm takes, 2^32 - 1 ms (about 50 days). */
+const VM_TIMEOUT_MAX_MS = 4_294_967_295;
 
 /**
  * Handles every unchained promise and returns the reasons of the ones that were
@@ -308,7 +310,7 @@ const SETTLE_FLOOR_MS = 20;
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): unknown[] {
   const reasons: unknown[] = [];
   if (typeof fn !== "function" || promises.length === 0) return reasons;
-  const timeout = () => Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed()));
+  const timeout = () => Math.min(Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
   try {
     caller.call = [fn, promises, reasons];
     CALL.runInContext(caller, { timeout: timeout() });
@@ -354,9 +356,12 @@ class Budget {
     return performance.now() - this.started;
   }
 
-  /** Whole milliseconds left for the next call into the script; throws the timeout error when none are. */
+  /**
+   * Whole milliseconds left for the next call into the script, at most Node's limit for a
+   * vm time-out; throws the timeout error when none are left.
+   */
   left(): number {
-    const left = Math.floor(this.limitMs - this.elapsed());
+    const left = Math.min(Math.floor(this.limitMs - this.elapsed()), VM_TIMEOUT_MAX_MS);
     if (left < 1) throw this.timedOut();
     return left;
   }

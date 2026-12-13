@@ -431,6 +431,14 @@ describe("runScript time budget", () => {
     }
   });
 
+  it("runs a script on a budget longer than Node's vm limit", () => {
+    for (const timeoutMs of [1e10, Infinity]) {
+      const r = runScript({ name: "long", source: "Promise.reject(0).catch(function () {}); return 1;" }, {}, createVisitorState(), { timeoutMs });
+      expect(r.error, String(timeoutMs)).toBeUndefined();
+      expect(r.value).toBe(1);
+    }
+  });
+
   it("names the whole budget in the timeout message", () => {
     expect(runScript({ name: "loop", source: "for (;;) {}" }, {}, createVisitorState(), { timeoutMs: 30 }).error?.message).toBe(
       "Script execution timed out after 30ms",
