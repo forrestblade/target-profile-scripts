@@ -331,27 +331,29 @@ describe("runScript on a frozen promise with a constructor getter that never ret
 
 describe("runScript time budget", () => {
   noLeakedRejections();
-  // Spend most of the budget in the body, then hang in the next stage. One budget means
-  // the whole run ends near timeoutMs; three budgets (the old behaviour) end near 2-3x.
-  const busy = "var t = Date.now(); while (Date.now() - t < 250) {}";
-  const run = (source: string) => runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 300 });
+  // Spend half the budget in the body, then hang in the next stage. One budget means the
+  // whole run ends near 600 ms; a budget per stage (the old behaviour) ends past 900 ms.
+  // The 300 ms left after the body is room for a busy machine, where starting the body
+  // alone took up to 60 ms.
+  const busy = "var t = Date.now(); while (Date.now() - t < 300) {}";
+  const run = (source: string) => runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 600 });
 
   it("counts reading the return value against the same budget", () => {
     const r = run("return { toJSON: function () { for (;;) {} } };");
-    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 300ms");
-    expect(r.durationMs).toBeLessThan(450);
+    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 600ms");
+    expect(r.durationMs).toBeLessThan(800);
   });
 
   it("counts describing a thrown value against the same budget", () => {
     const r = run("throw { get message() { for (;;) {} } };");
     expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(r.durationMs).toBeLessThan(450);
+    expect(r.durationMs).toBeLessThan(800);
   });
 
   it("counts reading a rejection reason against the same budget", () => {
     const r = run("Promise.reject({ get message() { for (;;) {} } });");
     expect(r.error?.message).toMatch(/cannot be read as text$/);
-    expect(r.durationMs).toBeLessThan(450);
+    expect(r.durationMs).toBeLessThan(800);
   });
 
   it("does not count the runner's own setup against the script", () => {
