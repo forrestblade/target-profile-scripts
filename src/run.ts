@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import { createMbox, type TargetMbox } from "./mbox.js";
 import { createProfile, type ProfileInput, type TargetProfile } from "./profile.js";
@@ -112,7 +113,9 @@ const FIXED_CLOCK_PRELUDE = `
  * context holds only the documented objects plus ECMAScript built-ins: no
  * fetch, no require, no process, no timers. `console` exists and does nothing,
  * which is what Adobe documents for server-side scripts. Promise jobs a script
- * queues run before this returns and count against its time limit.
+ * queues run before this returns and count against its time budget. A promise
+ * the script leaves rejected with nothing to handle it is reported as the run's
+ * error, and never reaches the process as an unhandled rejection.
  *
  * For trusted local scripts only. Node's vm is not a security boundary.
  */
@@ -135,30 +138,137 @@ export function runScript(
   );
 
   const clock = new Budget(options.timeoutMs ?? 100);
-  let stringify: unknown;
-  let returned: unknown;
-  try {
-    if (request.now !== undefined) {
-      (inContext(FIXED_CLOCK_PRELUDE, context, clock) as (now: number) => void)(request.now);
-    }
-    // JSON.stringify is read before the body runs, so a script that replaces JSON
-    // cannot change how its result is stored. Same call, so no extra round trip.
-    const pair = inContext(`[JSON.stringify, (function () {\n${script.source}\n})()]`, context, clock, `${script.name}.js`) as [unknown, unknown];
-    [stringify, returned] = [pair[0], pair[1]];
-  } catch (e) {
-    return failed(script.name, toError(e, context, clock), clock);
-  }
+  // Filled before the body runs, so the script cannot replace what goes in:
+  // [JSON.stringify, the function that settles its promises].
+  const intrinsics: unknown[] = [];
+  const promises = trackPromises();
+  let error: Error | undefined;
   let value: unknown;
   try {
-    value = storable(returned, stringify, context, clock);
-  } catch (e) {
-    const cause = toError(e, context, clock);
-    return failed(script.name, new Error(`returned value cannot be stored: ${cause.message}`, { cause }), clock);
+    let returned: unknown;
+    try {
+      returned = runBody(script, request, context, clock, intrinsics);
+    } catch (e) {
+      error = toError(e, context, clock);
+    }
+    if (!error) {
+      try {
+        value = storable(returned, intrinsics[0], context, clock);
+      } catch (e) {
+        const cause = toError(e, context, clock);
+        error = new Error(`returned value cannot be stored: ${cause.message}`, { cause });
+      }
+    }
+  } finally {
+    promises.stop();
   }
+  // Always handle what the script left rejected, even after an error, or it would reach
+  // the process; read the reasons only when nothing else went wrong.
+  try {
+    const reasons = settle(intrinsics[1], promises.unchained(), context, clock, !error);
+    if (!error && reasons.length > 0) error = leftRejected(script.name, reasons, context, clock);
+  } catch (e) {
+    error ??= toError(e, context, clock);
+  }
+  if (error) return failed(script.name, error, clock);
   if (value !== undefined) {
     state.attributes[script.name] = value;
   }
   return { name: script.name, value, durationMs: clock.elapsed() };
+}
+
+/** Pins the clock if asked, then runs the body and returns what it returned. */
+function runBody(script: ProfileScript, request: RequestInput, context: vm.Context, clock: Budget, intrinsics: unknown[]): unknown {
+  if (request.now !== undefined) {
+    (inContext(FIXED_CLOCK_PRELUDE, context, clock) as (now: number) => void)(request.now);
+  }
+  // A name the script cannot guess, removed from the global object before the body runs.
+  // Same call as the body, so no extra round trip.
+  const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
+  try {
+    context[slot] = intrinsics;
+    return inContext(
+      `(function (out) { delete globalThis.${slot}; out[0] = JSON.stringify; out[1] = ${SETTLE}; })(${slot}), (function () {\n${script.source}\n})()`,
+      context,
+      clock,
+      `${script.name}.js`,
+    );
+  } finally {
+    delete context[slot];
+  }
+}
+
+/**
+ * Promises created while the script runs, and which of them something chained onto
+ * (a `.then`, `.catch`, `await` or `Promise.all` makes a promise whose parent is the
+ * one it waits on). The rest are the ones that could be left rejected unhandled.
+ */
+function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
+  const created: Promise<unknown>[] = [];
+  const chained = new WeakSet<Promise<unknown>>();
+  const stop = promiseHooks.createHook({
+    init(promise, parent) {
+      created.push(promise);
+      if (parent) chained.add(parent);
+    },
+  }) as () => void;
+  return { stop, unchained: () => created.filter((p) => !chained.has(p)) };
+}
+
+// Made in the script's context before the body runs, with the built-ins it started
+// with. Adds a rejection handler to each promise, which marks it handled at once,
+// so it never reaches the process; the handlers run, and record the reasons, only
+// when the context's job queue is next drained. `then` reads the promise's
+// constructor, which a script could have made a getter; an own `constructor` of
+// undefined makes it use the built-in Promise without reading anything else.
+const SETTLE = `(function (then, apply, define) {
+  return function (promises, reasons) {
+    for (var i = 0; i < promises.length; i++) {
+      try { define(promises[i], "constructor", { value: undefined, configurable: true }); } catch (_) {}
+      try { apply(then, promises[i], [undefined, function (r) { reasons[reasons.length] = r; }]); } catch (_) {}
+    }
+  };
+})(Promise.prototype.then, Reflect.apply, Object.defineProperty)`;
+
+// Calls a function under a time limit from a context of its own, so the script's
+// context does not drain its job queue afterwards, as it does after each runInContext.
+const caller = vm.createContext(Object.create(null));
+const CALL = new vm.Script("call[0](call[1], call[2])");
+const SETTLE_FLOOR_MS = 20;
+
+/**
+ * Handles every unchained promise and returns the reasons of the ones that were
+ * rejected. With `read` false (the run already failed, maybe on time) only marks
+ * them handled and runs no more of the script's jobs. Marking gets at least
+ * SETTLE_FLOOR_MS even when the budget is spent; it takes microseconds, but a
+ * 1 ms limit can fire before it starts on a busy machine. It runs script code only for a promise the script
+ * froze and whose prototype chain has a `constructor` getter; if that never
+ * returns, this throws the timeout error and the promises not yet marked can
+ * still reach the process.
+ */
+function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): unknown[] {
+  const reasons: unknown[] = [];
+  if (typeof fn !== "function" || promises.length === 0) return reasons;
+  try {
+    caller.call = [fn, promises, reasons];
+    CALL.runInContext(caller, { timeout: Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed())) });
+  } catch (e) {
+    throw (e as { code?: unknown } | null)?.code === TIMEOUT ? clock.timedOut() : e;
+  } finally {
+    delete caller.call;
+  }
+  if (read) inContext("void 0", context, clock);
+  return reasons;
+}
+
+/** The run's error when the script left promises rejected, named after the script. */
+function leftRejected(name: string, reasons: unknown[], context: vm.Context, clock: Budget): Error {
+  const first = toError(reasons[0], context, clock);
+  const what =
+    reasons.length === 1
+      ? `script "${name}" left a promise rejected that nothing handled: ${first.message}`
+      : `script "${name}" left ${reasons.length} promises rejected that nothing handled; the first: ${first.message}`;
+  return Object.assign(new Error(what, { cause: first }), { name: "UnhandledPromiseRejection" });
 }
 
 /**
