@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { lint, type Problem } from "./lint.js";
 import { loadScripts } from "./load.js";
 import type { RequestInput } from "./run.js";
-import { simulate } from "./simulate.js";
+import { simulate, type Simulation } from "./simulate.js";
 
 const USAGE = `tps: Adobe Target profile scripts, locally
 
@@ -15,6 +15,7 @@ const USAGE = `tps: Adobe Target profile scripts, locally
 Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
   --json              print the final user.* attributes as JSON only
+  --table             print user.* after every request as a table, one column per script
 `;
 
 class InputError extends Error {}
@@ -49,6 +50,20 @@ function readRequests(file: string): RequestInput[] {
   return data as RequestInput[];
 }
 
+/** One row per request, one column per script, showing user.* after that request. */
+function table(sim: Simulation, names: string[]): string {
+  const cell = (v: unknown) => (v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v));
+  const header = ["#", "mbox", ...names];
+  const rows = sim.steps.map((step, i) => [
+    String(i + 1),
+    step.request.mbox?.name ?? "(no mbox)",
+    ...names.map((n) => (step.results.find((r) => r.name === n)?.error ? "ERROR" : cell(step.attributes[n]))),
+  ]);
+  const widths = header.map((h, c) => Math.max(h.length, ...rows.map((r) => r[c].length)));
+  const line = (r: string[]) => r.map((v, c) => v.padEnd(widths[c])).join("  ").trimEnd();
+  return [line(header), line(widths.map((w) => "-".repeat(w))), ...rows.map(line)].join("\n");
+}
+
 function fmt(p: Problem): string {
   const where = p.line ? `:${p.line}:${p.column ?? 1}` : "";
   return `  ${p.severity.padEnd(7)} ${p.rule.padEnd(20)} ${p.message}${where ? `  (${where.slice(1)})` : ""}`;
@@ -73,7 +88,7 @@ function cmdLint(files: string[]): number {
   return failed ? 1 : 0;
 }
 
-function cmdRun(files: string[], requestsFile: string | undefined, json: boolean): number {
+function cmdRun(files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean): number {
   if (files.length === 0 || !requestsFile) {
     console.error(USAGE);
     return 2;
@@ -83,6 +98,9 @@ function cmdRun(files: string[], requestsFile: string | undefined, json: boolean
   const sim = simulate(scripts, requests);
   if (json) {
     console.log(JSON.stringify(sim.state.attributes, null, 2));
+  } else if (asTable) {
+    console.log(table(sim, scripts.map((s) => s.name)));
+    for (const { step, result } of sim.errors) console.error(`#${step + 1} ${result.name}: ${result.error?.message}`);
   } else {
     sim.steps.forEach((step, i) => {
       console.log(`#${i + 1} ${step.request.mbox?.name ?? "(no mbox)"}  ${step.request.page ?? ""}`);
@@ -105,6 +123,7 @@ function main(argv: string[]): number {
       options: {
         requests: { type: "string" },
         json: { type: "boolean", default: false },
+        table: { type: "boolean", default: false },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
       },
@@ -126,7 +145,7 @@ function main(argv: string[]): number {
   }
   try {
     if (command === "lint") return cmdLint(files);
-    if (command === "run") return cmdRun(files, values.requests, values.json ?? false);
+    if (command === "run") return cmdRun(files, values.requests, values.json ?? false, values.table ?? false);
   } catch (err) {
     if (err instanceof InputError) {
       console.error(`tps: ${err.message}`);

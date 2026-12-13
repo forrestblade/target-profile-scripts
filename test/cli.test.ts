@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +9,11 @@ const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx
   encoding: "utf8",
   timeout: 10_000,
 });
+
+const scriptFiles = () =>
+  readdirSync(new URL("../scripts/", import.meta.url))
+    .filter((f) => f.endsWith(".js"))
+    .map((f) => `scripts/${f}`);
 
 describe("CLI", () => {
   it("lints a valid script with exit code 0", () => {
@@ -63,5 +69,33 @@ describe("CLI", () => {
     const result = cli("lint", "--nope");
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("Unknown option");
+  });
+
+  it("replays the multi-visit example through every script", () => {
+    const result = cli("run", ...scriptFiles(), "--requests", "examples/journey.json", "--json");
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      daysSinceLastPurchase: 39,
+      deviceClass: "phone",
+      engagementSegment: "reactivated",
+      firstTouchCampaign: "spring",
+      lastCategoryViewed: "shoes",
+      lastTouchCampaign: "winback",
+      lifetimeOrderValue: 100.5,
+      loyaltyTier: "gold",
+      purchaseCount: 2,
+      regionBucket: "south",
+      visitCount: 3,
+    });
+  });
+
+  it("prints one table row per request with --table", () => {
+    const result = cli("run", "scripts/visitCount.js", "scripts/engagementSegment.js", "--requests", "examples/journey.json", "--table");
+    expect(result.status, result.stderr).toBe(0);
+    const lines = result.stdout.trimEnd().split("\n");
+    expect(lines).toHaveLength(2 + 9);
+    expect(lines[0].split(/\s+/)).toEqual(["#", "mbox", "visitCount", "engagementSegment"]);
+    expect(lines[2].split(/\s+/)).toEqual(["1", "home", "1", "new"]);
+    expect(lines[10].split(/\s+/)).toEqual(["9", "category", "3", "reactivated"]);
   });
 });
