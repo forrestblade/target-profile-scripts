@@ -175,5 +175,7 @@ describe("shipped scripts are deterministic", () => {
       }),
       { numRuns: 30 },
     );
-  });
+    // About 5,000 sandboxes; with coverage at load average 15-20 this took about 40 s,
+    // with or without the change that builds the sandbox objects in the script's context.
+  }, 120_000);
 });
