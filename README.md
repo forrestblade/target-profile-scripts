@@ -120,7 +120,7 @@ $ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests exam
 final user.*: {"purchaseCount":2,"lifetimeOrderValue":24.99}
 ```
 
-`--json` prints only the final `user.*` attributes:
+`--json` prints only the final `user.*` attributes. If a script threw, each error goes to stderr as `#<request> <script>: <message>`, as with `--table`, and the exit code is 1:
 
 ```console
 $ tps run scripts/purchaseCount.js --requests examples/requests.json --json
@@ -186,7 +186,7 @@ tps: Adobe Target profile scripts, locally
 
 Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
-  --json              print the final user.* attributes as JSON only
+  --json              print the final user.* attributes as JSON only (errors go to stderr)
   --table             print user.* after every request as a table, one column per script
   --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
   --timeout <ms>      time budget for each script on each request (default 100)

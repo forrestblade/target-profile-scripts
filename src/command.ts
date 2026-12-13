@@ -13,7 +13,7 @@ const USAGE = `tps: Adobe Target profile scripts, locally
 
 Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
-  --json              print the final user.* attributes as JSON only
+  --json              print the final user.* attributes as JSON only (errors go to stderr)
   --table             print user.* after every request as a table, one column per script
   --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
   --timeout <ms>      time budget for each script on each request (default 100)
@@ -156,10 +156,9 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
   const scripts = readScripts(files);
   const requests = readRequests(requestsFile);
   const sim = simulate(scripts, requests, { profileLifetimeDays, timeoutMs });
-  if (json) {
-    io.out(JSON.stringify(sim.state.attributes, null, 2));
-  } else if (asTable) {
-    io.out(table(sim, scripts.map((s) => s.name)));
+  if (json || asTable) {
+    io.out(json ? JSON.stringify(sim.state.attributes, null, 2) : table(sim, scripts.map((s) => s.name)));
+    // stdout stays machine-readable; what went wrong goes to stderr, one line each.
     for (const { step, result } of sim.errors) io.err(`#${step + 1} ${result.name}: ${result.error?.message}`);
   } else {
     sim.steps.forEach((step, i) => {

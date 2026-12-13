@@ -168,6 +168,13 @@ describe("main", () => {
       }
     });
 
+    it("prints each script error to stderr with --json, keeping stdout JSON", () => {
+      const r = tps("run", throws, visitCount, "--requests", requests, "--json");
+      expect(r.code).toBe(1);
+      expect(JSON.parse(r.stdout)).toEqual({ throws: 1, visitCount: 1 });
+      expect(r.stderr.split("\n")).toEqual(["#2 throws: boom", "#3 throws: boom", "#4 throws: boom"]);
+    });
+
     it("prints only the final attributes with --json", () => {
       const r = tps("run", purchaseCount, "--requests", requests, "--json");
       expect(JSON.parse(r.stdout)).toEqual({ purchaseCount: 2 });
