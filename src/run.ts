@@ -146,20 +146,28 @@ export function runScript(
     const pair = inContext(`[JSON.stringify, (function () {\n${script.source}\n})()]`, context, clock, `${script.name}.js`) as [unknown, unknown];
     [stringify, returned] = [pair[0], pair[1]];
   } catch (e) {
-    return { name: script.name, value: undefined, error: toError(e, context, clock), durationMs: clock.elapsed() };
+    return failed(script.name, toError(e, context, clock), clock);
   }
   let value: unknown;
   try {
     value = storable(returned, stringify, context, clock);
   } catch (e) {
     const cause = toError(e, context, clock);
-    const error = new Error(`returned value cannot be stored: ${cause.message}`, { cause });
-    return { name: script.name, value: undefined, error, durationMs: clock.elapsed() };
+    return failed(script.name, new Error(`returned value cannot be stored: ${cause.message}`, { cause }), clock);
   }
   if (value !== undefined) {
     state.attributes[script.name] = value;
   }
   return { name: script.name, value, durationMs: clock.elapsed() };
+}
+
+/**
+ * A result for a run that went wrong, with the error message on one line: V8 spreads
+ * some messages (a circular structure) over several, and so can a script's own.
+ */
+function failed(name: string, error: Error, clock: Budget): RunResult {
+  error.message = error.message.replace(/\s*[\r\n]+\s*/g, " ").trim();
+  return { name, value: undefined, error, durationMs: clock.elapsed() };
 }
 
 /** The one time budget of a run, shared by every call into the script's context. */
