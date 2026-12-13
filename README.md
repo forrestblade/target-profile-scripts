@@ -141,6 +141,7 @@ lint(purchaseCount.source).ok;      // true
     npm test                 # Vitest
     npm run coverage         # Vitest with v8 coverage and thresholds
     npm run build
+    node .github/scripts/pack-check.mjs   # fail if npm pack would ship more than dist, scripts, README and licence
     .github/scripts/pack-smoke.sh   # pack, install into a temp project, run tps and import it
 
 CI runs all of these on Node 22, 24 and 26.
