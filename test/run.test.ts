@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runScript } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
 
+// For tests about what an error says: the default 100 ms budget also pays for describing
+// the error, and a busy machine with coverage on can spend that before the description.
+const roomy = { timeoutMs: 2_000 };
+
 const docsFrequency = {
   name: "frequency",
   source: `var frequency = user.get('frequency') || 0;
@@ -73,24 +77,24 @@ describe("runScript", () => {
 
   it("captures a thrown error instead of propagating it, and keeps the old attribute", () => {
     const state = createVisitorState({ bad: "keep" });
-    const r = runScript({ name: "bad", source: "return undefinedVariable + 1;" }, {}, state);
+    const r = runScript({ name: "bad", source: "return undefinedVariable + 1;" }, {}, state, roomy);
     expect(r.error).toBeInstanceOf(Error);
     expect(r.error?.message).toMatch(/undefinedVariable is not defined/);
     expect(state.attributes.bad).toBe("keep");
   });
 
   it("keeps the name and message of an error thrown in the script", () => {
-    const r = runScript({ name: "bad", source: "throw new TypeError('boom');" }, {}, createVisitorState());
+    const r = runScript({ name: "bad", source: "throw new TypeError('boom');" }, {}, createVisitorState(), roomy);
     expect(r.error).toBeInstanceOf(Error);
     expect(r.error?.name).toBe("TypeError");
     expect(r.error?.message).toBe("boom");
-    const ref = runScript({ name: "bad", source: "return undefinedVariable + 1;" }, {}, createVisitorState());
+    const ref = runScript({ name: "bad", source: "return undefinedVariable + 1;" }, {}, createVisitorState(), roomy);
     expect(ref.error?.name).toBe("ReferenceError");
     expect(ref.error?.message).toBe("undefinedVariable is not defined");
   });
 
   it("wraps a thrown value that is not an error", () => {
-    const r = runScript({ name: "bad", source: "throw 'plain';" }, {}, createVisitorState());
+    const r = runScript({ name: "bad", source: "throw 'plain';" }, {}, createVisitorState(), roomy);
     expect(r.error?.message).toBe("plain");
   });
 
