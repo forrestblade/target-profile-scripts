@@ -31,7 +31,8 @@ export interface RequestInput {
 export interface RunOptions {
   /**
    * Wall-clock cap in ms for one script, independent of Target's instruction counter. Default 100.
-   * Reading its return value, and describing what it threw, each get the same cap again.
+   * It is one budget for the whole run: the body and its promise jobs, reading the return value,
+   * and describing what the script threw all come out of it.
    */
   timeoutMs?: number;
 }
@@ -133,47 +134,77 @@ export function runScript(
     { microtaskMode: "afterEvaluate" },
   );
 
-  const timeoutMs = options.timeoutMs ?? 100;
-  const started = performance.now();
+  const clock = new Budget(options.timeoutMs ?? 100);
   let stringify: unknown;
   let returned: unknown;
   try {
     if (request.now !== undefined) {
-      vm.runInContext(FIXED_CLOCK_PRELUDE, context)(request.now);
+      (inContext(FIXED_CLOCK_PRELUDE, context, clock) as (now: number) => void)(request.now);
     }
     // JSON.stringify is read before the body runs, so a script that replaces JSON
     // cannot change how its result is stored. Same call, so no extra round trip.
-    const pair = vm.runInContext(`[JSON.stringify, (function () {\n${script.source}\n})()]`, context, {
-      filename: `${script.name}.js`,
-      timeout: timeoutMs,
-    }) as [unknown, unknown];
+    const pair = inContext(`[JSON.stringify, (function () {\n${script.source}\n})()]`, context, clock, `${script.name}.js`) as [unknown, unknown];
     [stringify, returned] = [pair[0], pair[1]];
   } catch (e) {
-    return { name: script.name, value: undefined, error: toError(e, context, timeoutMs), durationMs: performance.now() - started };
+    return { name: script.name, value: undefined, error: toError(e, context, clock), durationMs: clock.elapsed() };
   }
   let value: unknown;
   try {
-    value = storable(returned, stringify, context, timeoutMs);
+    value = storable(returned, stringify, context, clock);
   } catch (e) {
-    const cause = toError(e, context, timeoutMs);
+    const cause = toError(e, context, clock);
     const error = new Error(`returned value cannot be stored: ${cause.message}`, { cause });
-    return { name: script.name, value: undefined, error, durationMs: performance.now() - started };
+    return { name: script.name, value: undefined, error, durationMs: clock.elapsed() };
   }
   if (value !== undefined) {
     state.attributes[script.name] = value;
   }
-  return { name: script.name, value, durationMs: performance.now() - started };
+  return { name: script.name, value, durationMs: clock.elapsed() };
+}
+
+/** The one time budget of a run, shared by every call into the script's context. */
+class Budget {
+  private readonly started = performance.now();
+  constructor(readonly limitMs: number) {}
+
+  elapsed(): number {
+    return performance.now() - this.started;
+  }
+
+  /** Whole milliseconds left for the next call into the script; throws the timeout error when none are. */
+  left(): number {
+    const left = Math.floor(this.limitMs - this.elapsed());
+    if (left < 1) throw this.timedOut();
+    return left;
+  }
+
+  /** Node's timeout error names the slice a call was given; this names the script's whole budget. */
+  timedOut(): Error {
+    return Object.assign(new Error(`Script execution timed out after ${this.limitMs}ms`), { code: TIMEOUT });
+  }
+}
+
+const TIMEOUT = "ERR_SCRIPT_EXECUTION_TIMEOUT";
+
+/** Runs code in the script's context with what is left of the budget. */
+function inContext(code: string, context: vm.Context, clock: Budget, filename?: string): unknown {
+  try {
+    return vm.runInContext(code, context, { filename, timeout: clock.left() });
+  } catch (e) {
+    if ((e as { code?: unknown } | null)?.code === TIMEOUT) throw clock.timedOut();
+    throw e;
+  }
 }
 
 /**
  * What a script returned, as plain data the runner can keep and print. Primitives
  * pass through. Objects, arrays and Proxies are turned into JSON inside the
- * script's own context, under the script's time limit, and parsed back here,
+ * script's own context, under what is left of the script's time budget, and parsed back here,
  * because reading them runs script code: a `toJSON` or getter that throws or
  * never returns, a Proxy trap, a cycle or a BigInt. Anything else is refused.
  * Throws whatever went wrong, for the caller to report.
  */
-function storable(value: unknown, stringify: unknown, context: vm.Context, timeoutMs: number): unknown {
+function storable(value: unknown, stringify: unknown, context: vm.Context, clock: Budget): unknown {
   switch (typeof value) {
     case "undefined":
     case "string":
@@ -193,7 +224,7 @@ function storable(value: unknown, stringify: unknown, context: vm.Context, timeo
   let json: unknown;
   try {
     context[slot] = [stringify, value];
-    json = vm.runInContext(`${slot}[0](${slot}[1])`, context, { timeout: timeoutMs });
+    json = inContext(`${slot}[0](${slot}[1])`, context, clock);
   } finally {
     delete context[slot];
   }
@@ -202,7 +233,7 @@ function storable(value: unknown, stringify: unknown, context: vm.Context, timeo
 }
 
 // Reads name, message and stack of whatever a script threw, inside the script's
-// own context and under its time limit: a thrown value can be an object with no
+// own context and under what is left of its time budget: a thrown value can be an object with no
 // prototype, a toString that throws, or a getter that never returns, and none
 // of those may break or hang the runner. Only strings come back out.
 const DESCRIBE_THROWN = `(function (e) {
@@ -226,14 +257,14 @@ const DESCRIBE_THROWN = `(function (e) {
  * is false for them; copy name, message and stack instead of stringifying in
  * this realm. Errors from this realm (the time limit) pass through.
  */
-function toError(e: unknown, context: vm.Context, timeoutMs: number): Error {
+function toError(e: unknown, context: vm.Context, clock: Budget): Error {
   if (e instanceof Error) return e;
   let described: [string | undefined, string | undefined, string | undefined] = [undefined, undefined, undefined];
   try {
     context.__tpsThrown = e;
-    described = vm.runInContext(DESCRIBE_THROWN, context, { timeout: timeoutMs }) as typeof described;
+    described = inContext(DESCRIBE_THROWN, context, clock) as typeof described;
   } catch {
-    // The description itself timed out; fall through to the generic message.
+    // The budget ran out before or while describing it; fall through to the generic message.
   } finally {
     delete context.__tpsThrown;
   }
