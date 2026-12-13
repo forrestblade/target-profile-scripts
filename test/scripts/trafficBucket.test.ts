@@ -17,7 +17,12 @@ describe("trafficBucket", () => {
     const counts = [0, 0, 0, 0];
     const visitors = 800;
     for (let v = 0; v < visitors; v++) {
-      const value = new Journey().hit("home").run([bucket]).state.attributes.trafficBucket as number;
+      // 800 sandboxes on a loaded machine: a few runs passed the 100 ms default limit
+      // (about 1 in 1,000 at load average 20), so this test, which is about the spread,
+      // gives each run 5 s.
+      const sim = new Journey().hit("home").run([bucket], { timeoutMs: 5_000 });
+      expect(sim.errors).toEqual([]);
+      const value = sim.state.attributes.trafficBucket as number;
       expect(value).toBeGreaterThanOrEqual(0);
       expect(value).toBeLessThanOrEqual(99);
       counts[Math.floor(value / 25)] += 1;
