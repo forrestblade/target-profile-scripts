@@ -1,0 +1,37 @@
+# Runner limits
+
+What `runScript` guards against, and what it does not. Measured on Forrest's MacBook Pro (M3 Pro, 18 GB) on Node 22.16, 24.24 and 26.15 unless a line says otherwise, on 2026-12-13, with other work running on the machine, so treat the timings as rough.
+
+## Time
+
+Each run has one budget, `timeoutMs` (100 ms by default). Every call into the script's context gets what is left of it: the body with its promise jobs, reading the return value as JSON, and describing a thrown or rejected value. When it runs out the result is `Script execution timed out after <timeoutMs>ms`.
+
+Two small overruns remain:
+
+- V8 stops a script between steps, not inside one built-in call. `new Array(1e7).fill(1.5)` in a loop ran 174 ms on a 100 ms budget.
+- Handling promises the script left rejected gets at least 20 ms after the budget is spent, so they can be marked handled even after a time-out. It takes microseconds unless the script froze a promise and put a `constructor` getter on its prototype chain.
+
+## Rejected promises
+
+`node:v8` promise hooks record the promises a run creates and which ones something waits on (`.then`, `.catch`, `await`, `Promise.all`). After the run each of the rest gets a rejection handler, made in the script's context before the body ran, which marks it handled at once. The reasons are read when there is budget left and no other error, and the first is reported as `script "<name>" left a promise rejected that nothing handled: <reason>` (`left N promises rejected ...; the first: <reason>` for more).
+
+Not covered: a promise the script froze while a getter on `constructor` in its prototype chain never returns. Marking it would run that getter; the run fails on time without hanging, and that promise reaches the process as an unhandled rejection. The `tps` binary keeps a process listener that reports it in one line and exits 1. A library caller would see Node's default behaviour for it.
+
+## Memory: no cap
+
+A script that allocates without end grows the Node process's heap until Node aborts with "JavaScript heap out of memory". It cannot be caught.
+
+What the sandbox can do:
+
+- `vm` contexts share their isolate's heap. Node's `vm` has no memory option; `vm.measureMemory()` only measures, asynchronously.
+- The only per-script cap in Node is a `Worker` with `resourceLimits` (`maxOldGenerationSizeMb` and friends). A worker that runs out ends with `ERR_WORKER_OUT_OF_MEMORY` and the main thread carries on; checked here on Node 26.15 with a 32 MB cap.
+
+Why the runner does not use one:
+
+- `runScript` is synchronous, and the objects a script sees (`user`, `profile`, `mbox` and the rest) are closures over the visitor state in the caller's thread. In a worker the state would be copied in and out on every run, and the caller would either wait on `Atomics.wait` (blocking) or get a promise (a breaking change to `runScript`, `simulate` and `Journey`).
+- Cost: starting a worker took about 50 ms; a call to a reused worker through `Atomics.wait` and `receiveMessageOnPort` about 3 ms; a run today takes about 2 ms. `trafficBucket`'s tests run 800 scripts.
+- Under Vitest the worker would have to load TypeScript, which Node 22.16 does not do without a flag.
+
+What protects you instead is the time budget. Allocation in a tight loop ran at about 0.6 GB/s, and Node's default heap limit on this machine is about 4 GB (`v8.getHeapStatistics().heap_size_limit`, 4192 MB). At the default 100 ms the five allocation patterns tried (arrays, typed arrays, repeated strings, string doubling, split) grew the process by at most about 230 MB, and string doubling stops at once with `Invalid string length`. Raise `timeoutMs` to several seconds and a script can reach the heap limit.
+
+If you run scripts you do not trust with a long budget, run `tps` in its own process with a smaller heap, for example `node --max-old-space-size=512 node_modules/.bin/tps run ...`, so an out-of-memory abort ends that process only.

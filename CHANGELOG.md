@@ -8,7 +8,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - `tps run` no longer crashes or hangs on what a script returns. An object or array is turned into JSON inside the script's context, with the `JSON.stringify` it started with and under its time limit, and kept as plain data (a `Date` becomes its ISO string). A BigInt, symbol or function, a cycle, or a `toJSON`, getter or Proxy trap that throws or never returns is reported as `returned value cannot be stored: <reason>`, and the old `user.<name>` stays. Before, a throwing `toJSON`, a cycle or a BigInt crashed the command and a getter that never returned hung it.
 - Promise jobs a script queues run before `runScript` returns and count against its time limit. Before, a `.then` callback ran after the runner had returned, so one that never returned hung `tps run`.
-- `tps run` reports a promise a script left rejected with one line on stderr and exit code 1, instead of Node's stack trace and crash.
+- A promise a script leaves rejected with nothing to handle it is that script's error, `script "<name>" left a promise rejected that nothing handled: <reason>`, for library callers as well as `tps run`, and the old `user.<name>` stays. Before, it reached the process: `tps run` printed one line for the whole run, not naming the script or request, and a library caller's process crashed under Node's default `--unhandled-rejections=throw`.
+- One time budget per script. Running the body and its promise jobs, reading the return value and describing what it threw or rejected with all come out of `timeoutMs`, so a run ends near its limit instead of using up to three times it. The timeout message names the whole budget.
+- Error messages are one line. V8's message for a circular structure, and a script's own multi-line message, used to break the one-line output of `tps run`.
 
 ## [0.1.0] - not yet released
 

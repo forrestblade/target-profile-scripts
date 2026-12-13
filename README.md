@@ -101,7 +101,7 @@ $ echo $?
 
 ### tps run
 
-Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. An object or array is kept as the JSON it turns into (a `Date` becomes its ISO string). A return value that is not JSON data (a BigInt, a symbol, a function, a cycle) or that throws or runs past the time limit while being read (a `toJSON`, a getter, a Proxy) is reported as `ERROR returned value cannot be stored: <reason>` and the old value stays. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
+Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. An object or array is kept as the JSON it turns into (a `Date` becomes its ISO string). A return value that is not JSON data (a BigInt, a symbol, a function, a cycle) or that throws or runs past the time limit while being read (a `toJSON`, a getter, a Proxy) is reported as `ERROR returned value cannot be stored: <reason>` and the old value stays. So is a promise the script leaves rejected with nothing to handle it: `ERROR script "<name>" left a promise rejected that nothing handled: <reason>`. Each script gets one time budget of 100 ms for running, its promise jobs and the reading of what it returned or threw. Error messages are always one line. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
 
 ```console
 $ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests examples/requests.json
@@ -261,7 +261,7 @@ sim.state.attributes.purchaseCount; // 2
 lint(purchaseCount.source).ok;      // true
 ```
 
-`simulate(scripts, requests)` does the same from a plain array of requests, and `runScript` runs one script for one request. Types ship with the package.
+`simulate(scripts, requests)` does the same from a plain array of requests, and `runScript` runs one script for one request. Neither throws for what a script does: a throw, a time-out, a return value that cannot be stored or a promise left rejected comes back as `error` on that script's result (`simulate` also lists them with their request in `errors`), and a rejection never reaches your process. `{ timeoutMs }` sets the budget, 100 ms by default. Types ship with the package.
 
 ## Development
 
@@ -280,6 +280,6 @@ CI runs all of these on Node 22, 24 and 26.
 
 ## Notes
 
-Local execution uses V8 with a wall-clock timeout, not Rhino's instruction counter. Run trusted scripts only; Node's `vm` is not a security sandbox.
+Local execution uses V8 with a wall-clock timeout, not Rhino's instruction counter. Run trusted scripts only; Node's `vm` is not a security sandbox. There is no memory cap: a script that allocates without end can crash Node with "heap out of memory" if its time budget is long enough (several seconds at the default heap size). Why, and what would add one, is in [docs/runner-limits.md](docs/runner-limits.md).
 
 MIT licence. Changes are listed in [CHANGELOG.md](CHANGELOG.md); the release steps are in [docs/release.md](docs/release.md).
