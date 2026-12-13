@@ -96,6 +96,7 @@ describe("CLI", () => {
       daysSincePreviousVisit: 39,
       deviceClass: "phone",
       engagementSegment: "reactivated",
+      favoriteCategory: "shoes",
       firstTouchCampaign: "spring",
       lastCategoryViewed: "shoes",
       lastTouchCampaign: "winback",
