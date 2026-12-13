@@ -107,7 +107,8 @@ const FIXED_CLOCK_PRELUDE = `
  * The script body is wrapped in a function, so top-level `return` works. The
  * context holds only the documented objects plus ECMAScript built-ins: no
  * fetch, no require, no process, no timers. `console` exists and does nothing,
- * which is what Adobe documents for server-side scripts.
+ * which is what Adobe documents for server-side scripts. Promise jobs a script
+ * queues run before this returns and count against its time limit.
  *
  * For trusted local scripts only. Node's vm is not a security boundary.
  */
@@ -118,10 +119,16 @@ export function runScript(
   options: RunOptions = {},
 ): RunResult {
   const sandbox = createSandbox(script.name, request, state);
-  const context = vm.createContext({
-    ...sandbox,
-    console: Object.freeze({ log() {}, warn() {}, error() {}, info() {} }),
-  });
+  // afterEvaluate gives the context its own promise job queue, drained at the end
+  // of each runInContext and so under its time limit. On the shared queue a
+  // `.then` that never returns would run after the runner had returned and hang it.
+  const context = vm.createContext(
+    {
+      ...sandbox,
+      console: Object.freeze({ log() {}, warn() {}, error() {}, info() {} }),
+    },
+    { microtaskMode: "afterEvaluate" },
+  );
 
   const timeoutMs = options.timeoutMs ?? 100;
   // Taken before the script runs, so a script that replaces JSON cannot change how its result is stored.

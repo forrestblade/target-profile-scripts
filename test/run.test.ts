@@ -112,6 +112,15 @@ describe("runScript", () => {
     expect(r.error?.message).toMatch(/timed out/i);
   });
 
+  it("runs promise jobs before it returns, under the same time limit", () => {
+    const state = createVisitorState();
+    const hang = runScript({ name: "p", source: "Promise.resolve().then(function () { for (;;) {} }); return 1;" }, {}, state, { timeoutMs: 300 });
+    expect(hang.error?.message).toMatch(/timed out/i);
+    expect(state.attributes.p).toBeUndefined();
+    runScript({ name: "p", source: "Promise.resolve().then(function () { user.setLocal('late', 'ran'); }); return 1;" }, {}, state);
+    expect(state.locals.p.late).toBe("ran");
+  });
+
   it("has no Node or browser globals", () => {
     const r = runScript(
       { name: "globals", source: "return [typeof fetch, typeof require, typeof process, typeof setTimeout, typeof window, typeof console].join(',');" },
