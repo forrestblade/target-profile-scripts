@@ -19,7 +19,7 @@ A local test harness and 12 reusable Adobe Target profile scripts. Run scripts a
 | `firstTouchCampaign` | first `utm_campaign` ever, set once |
 | `lastTouchCampaign` | most recent `utm_campaign` |
 | `lastCategoryViewed` | latest category the page sent |
-| `regionBucket` | US Census region from geolocation, `intl`, or `unknown` |
+| `regionBucket` | US Census region from `profile.geolocation` (Target's lowercase names, `united states`, `texas`), `intl`, or `unknown` |
 | `deviceClass` | `phone`, `tablet` or `desktop` |
 | `engagementSegment` | `new`, `active`, `returning` or `reactivated`, judged per session |
 | `qaFlag` | the `adobeQA` token for the session the tester arrived in |
