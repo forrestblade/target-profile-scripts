@@ -117,7 +117,9 @@ const FIXED_CLOCK_PRELUDE = `
  * the script leaves rejected with nothing to handle it is reported as the run's
  * error, and never reaches the process as an unhandled rejection.
  *
- * For trusted local scripts only. Node's vm is not a security boundary.
+ * Every object the script can reach is made inside its context, so no constructor
+ * chain leads back to the host's Function and `process`. That closes the known path
+ * out, not every one: run trusted local scripts only, Node's vm is not a security boundary.
  */
 export function runScript(
   script: ProfileScript,
@@ -129,13 +131,10 @@ export function runScript(
   // afterEvaluate gives the context its own promise job queue, drained at the end
   // of each runInContext and so under its time limit. On the shared queue a
   // `.then` that never returns would run after the runner had returned and hang it.
-  const context = vm.createContext(
-    {
-      ...sandbox,
-      console: Object.freeze({ log() {}, warn() {}, error() {}, info() {} }),
-    },
-    { microtaskMode: "afterEvaluate" },
-  );
+  // The global starts empty with no prototype: a contextified object of this realm
+  // would hand the script this realm's Object, and through its constructor, Function.
+  // runBody puts copies of the sandbox objects made inside the context on it.
+  const context = vm.createContext(Object.create(null), { microtaskMode: "afterEvaluate" });
 
   const clock = new Budget(options.timeoutMs ?? 100);
   // [JSON.stringify, the function that settles its promises], read before the body runs.
@@ -146,7 +145,7 @@ export function runScript(
   try {
     let returned: unknown;
     try {
-      returned = runBody(script, request, context, clock, intrinsics);
+      returned = runBody(script, request, sandbox, context, clock, intrinsics);
     } catch (e) {
       error = toError(e, context, clock);
     }
@@ -176,14 +175,76 @@ export function runScript(
   return { name: script.name, value, durationMs: clock.elapsed() };
 }
 
-/** Pins the clock if asked, then runs the body and returns what it returned. */
-function runBody(script: ProfileScript, request: RequestInput, context: vm.Context, clock: Budget, intrinsics: unknown[]): unknown {
+/** Puts the sandbox objects in the context, pins the clock if asked, then runs the body and returns what it returned. */
+function runBody(script: ProfileScript, request: RequestInput, sandbox: Sandbox, context: vm.Context, clock: Budget, intrinsics: unknown[]): unknown {
   // Only this module's code runs here, before the script exists, so it needs no time
   // limit (a limit costs a watchdog thread per call). What it reads, the script cannot replace.
-  const [stringify, settleFn, pinClock] = vm.runInContext(`[JSON.stringify, ${SETTLE}, ${FIXED_CLOCK_PRELUDE}]`, context) as [unknown, unknown, (now: number) => void];
+  const [stringify, settleFn, pinClock, install] = vm.runInContext(
+    `[JSON.stringify, ${SETTLE}, ${FIXED_CLOCK_PRELUDE}, ${INSTALL}]`,
+    context,
+  ) as [unknown, unknown, (now: number) => void, (api: Sandbox, call: typeof callHost) => void];
   intrinsics.push(stringify, settleFn);
+  install(sandbox, callHost);
   if (request.now !== undefined) pinClock(request.now);
   return inContext(`(function () {\n${script.source}\n})()`, context, clock, `${script.name}.js`);
+}
+
+// Made in the script's context, and run once before the script exists. It puts a copy
+// of each sandbox object on the global, built from the context's own built-ins, so
+// nothing the script can reach leads back to this realm: no object, function, array
+// or error of ours, whose constructor's constructor would be this realm's Function.
+// Plain values are copied as JSON. Each method becomes a function of the context that
+// turns its first argument into a string there (so our code never runs the script's
+// toString) and calls ours through callHost, which hands back only a primitive or
+// JSON text. Whatever our side throws comes back as a TypeError of the context.
+const INSTALL = `(function (freeze, keys, parse, stringify, str, TypeErr, define, global) {
+  function frozen(v) {
+    if (v !== null && typeof v === "object") {
+      var k = keys(v);
+      for (var i = 0; i < k.length; i++) frozen(v[k[i]]);
+      freeze(v);
+    }
+    return v;
+  }
+  function message(e) {
+    try { var m = e.message; return typeof m === "string" ? m : "failed"; } catch (_) { return "failed"; }
+  }
+  function method(fn, call) {
+    return function () {
+      var n = arguments.length;
+      var name = n > 0 ? str(arguments[0]) : undefined;
+      var out;
+      try { out = call(fn, n, name, arguments[1]); } catch (e) { throw new TypeErr(message(e)); }
+      return out[0] ? parse(out[1]) : out[1];
+    };
+  }
+  return function (api, call) {
+    var names = keys(api);
+    for (var i = 0; i < names.length; i++) {
+      var host = api[names[i]], copy = {}, props = keys(host);
+      for (var j = 0; j < props.length; j++) {
+        var v = host[props[j]];
+        copy[props[j]] = typeof v === "function" ? method(v, call) : v !== null && typeof v === "object" ? frozen(parse(stringify(v))) : v;
+      }
+      define(global, names[i], { value: freeze(copy), writable: true, enumerable: true, configurable: true });
+    }
+    var none = function () {};
+    define(global, "console", { value: freeze({ log: none, warn: none, error: none, info: none }), writable: true, enumerable: true, configurable: true });
+  };
+})(Object.freeze, Object.keys, JSON.parse, JSON.stringify, String, TypeError, Object.defineProperty, globalThis)`;
+
+/**
+ * Calls one of our sandbox methods for the script's copy of it, with at most the two
+ * arguments any of them takes. Returns [false, value] for a primitive and [true, JSON]
+ * for an object of ours (a stored attribute, or a local the caller put in the state),
+ * so no object of this realm reaches the script.
+ */
+function callHost(fn: (...args: unknown[]) => unknown, n: number, a: unknown, b: unknown): [boolean, unknown] {
+  const value = fn(...[a, b].slice(0, n));
+  if (value !== null && (typeof value === "object" || typeof value === "function") && (value instanceof Object || Object.getPrototypeOf(value) === null)) {
+    return [true, JSON.stringify(value) ?? "null"];
+  }
+  return [false, value];
 }
 
 /**
@@ -222,16 +283,18 @@ const SETTLE = `(function (then, apply, define) {
 // context does not drain its job queue afterwards, as it does after each runInContext.
 const caller = vm.createContext(Object.create(null));
 const CALL = new vm.Script("call[0](call[1], call[2])");
+// Runs nothing, so the script's context drains its job queue and nothing else.
+const DRAIN = new vm.Script("void 0");
 const SETTLE_FLOOR_MS = 20;
 
 /**
  * Handles every unchained promise and returns the reasons of the ones that were
- * rejected. With `read` it marks them in the script's context, whose job queue
- * then drains and runs the handlers, in one call. Without it (the run already
- * failed, maybe on time) it only marks them, from another context, and runs no
- * more of the script's jobs.
+ * rejected. It marks them from another context, so nothing of ours is on the
+ * script's global while script code could run. With `read` the script's context
+ * then drains its job queue, which runs the handlers. Without it (the run already
+ * failed, maybe on time) it runs no more of the script's jobs.
  *
- * Marking takes microseconds, so it gets at least SETTLE_FLOOR_MS even when the
+ * Each step takes microseconds, so it gets at least SETTLE_FLOOR_MS even when the
  * budget is spent: a 1 ms limit can fire before it starts on a busy machine. It
  * runs script code only for a promise the script froze and whose prototype chain
  * has a `constructor` getter; if that never returns, this throws the timeout
@@ -240,17 +303,15 @@ const SETTLE_FLOOR_MS = 20;
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): unknown[] {
   const reasons: unknown[] = [];
   if (typeof fn !== "function" || promises.length === 0) return reasons;
-  const timeout = Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed()));
-  const slot = read ? `__tps_${randomUUID().replaceAll("-", "")}` : "call";
-  const where = read ? context : caller;
+  const timeout = () => Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed()));
   try {
-    where[slot] = [fn, promises, reasons];
-    if (read) vm.runInContext(`${slot}[0](${slot}[1], ${slot}[2])`, context, { timeout });
-    else CALL.runInContext(caller, { timeout });
+    caller.call = [fn, promises, reasons];
+    CALL.runInContext(caller, { timeout: timeout() });
+    if (read) DRAIN.runInContext(context, { timeout: timeout() });
   } catch (e) {
     throw (e as { code?: unknown } | null)?.code === TIMEOUT ? clock.timedOut() : e;
   } finally {
-    delete where[slot];
+    delete caller.call;
   }
   return reasons;
 }
@@ -331,14 +392,17 @@ function storable(value: unknown, stringify: unknown, context: vm.Context, clock
       throw new TypeError("a function is not JSON data");
   }
   if (value === null) return null;
-  // A name the script cannot guess, so it cannot have set a trap on it.
+  // Names the script cannot guess, so it cannot have set a trap on them. Both values
+  // are the context's own: a toJSON can list the global and find them while it runs.
   const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
   let json: unknown;
   try {
-    context[slot] = [stringify, value];
-    json = inContext(`${slot}[0](${slot}[1])`, context, clock);
+    context[`${slot}f`] = stringify;
+    context[`${slot}v`] = value;
+    json = inContext(`${slot}f(${slot}v)`, context, clock);
   } finally {
-    delete context[slot];
+    delete context[`${slot}f`];
+    delete context[`${slot}v`];
   }
   if (typeof json !== "string") throw new TypeError("its toJSON returned nothing that JSON can hold");
   return JSON.parse(json);

@@ -370,3 +370,75 @@ describe("runScript error messages", () => {
     expect(message("throw 'a\\nb';")).toBe("a b");
   });
 });
+
+describe("runScript sandbox escapes through constructors", () => {
+  // Each path hands the script an object of the runner's realm, whose constructor's
+  // constructor is that realm's Function and so returns the host's `process`.
+  const reach = (path: string) => `try { return typeof ${path}.constructor('return process')(); } catch (e) { return 'blocked: ' + e.message; }`;
+  const run = (source: string, state = createVisitorState({ stored: { x: 1 } })) =>
+    runScript({ name: "escape", source }, { mbox: { name: "m" }, user: { categoryAffinities: ["a"] } }, state, roomy);
+
+  it.each([
+    ["mbox.constructor"],
+    ["mbox.param.constructor"],
+    ["page.constructor"],
+    ["page.param.constructor"],
+    ["profile.get.constructor"],
+    ["profile.geolocation.constructor"],
+    ["user.categoryAffinities.constructor"],
+    ["user.get('stored').constructor"],
+    ["crs.get.constructor"],
+    ["console.constructor"],
+    ["console.log.constructor"],
+    ["this.constructor"],
+    ["globalThis.constructor"],
+    ["Object.getPrototypeOf(globalThis).constructor"],
+    ["Object.getPrototypeOf(mbox).constructor"],
+  ])("cannot reach the host process through %s", (path) => {
+    const r = run(reach(path));
+    expect(r.error).toBeUndefined();
+    expect(r.value).toBe("blocked: process is not defined");
+  });
+
+  it("cannot reach it through an error the runner's own code threw", () => {
+    const r = run(`try { user.get(); return 'no throw'; } catch (e) { ${reach("e.constructor")} }`);
+    expect(r.value).toBe("blocked: process is not defined");
+  });
+
+  it("cannot reach it through what toJSON finds on the global while the result is stored", () => {
+    const r = run(`return { toJSON: function () {
+      var names = Object.getOwnPropertyNames(globalThis), out = [];
+      for (var i = 0; i < names.length; i++) {
+        var v = globalThis[names[i]];
+        try { if (v !== null && v !== undefined) out.push(typeof v.constructor.constructor('return process')()); } catch (e) { out.push('blocked'); }
+      }
+      return out.indexOf('object') < 0 ? 'blocked' : 'escaped';
+    } };`);
+    expect(r.value).toBe("blocked");
+  });
+
+  it("cannot reach it through the global while its promises are settled", () => {
+    const state = createVisitorState();
+    const r = run(
+      `var p = Promise.reject(1); Object.freeze(p);
+      Object.defineProperty(Promise.prototype, 'constructor', { get: function () {
+        var names = Object.getOwnPropertyNames(globalThis);
+        for (var i = 0; i < names.length; i++) {
+          var v = globalThis[names[i]];
+          try { if (v !== null && v !== undefined && typeof v.constructor.constructor('return process')() === 'object') user.setLocal('escaped', names[i]); } catch (e) {}
+        }
+        return undefined;
+      } });
+      return 1;`,
+      state,
+    );
+    expect(r.error?.message).toMatch(/rejected that nothing handled: 1$/);
+    expect(state.locals.escape?.escaped).toBeUndefined();
+  });
+
+  it("still keeps the API working: values, methods, locals and stored attributes", () => {
+    const state = createVisitorState({ stored: { x: 1 } });
+    const r = run("user.setLocal('k', [1]); return [mbox.name, mbox.param(1), user.get('stored').x, user.getLocal('k')[0], user.header({}), Object.isFrozen(profile.geolocation)].join('|');", state);
+    expect(r.value).toBe("m||1|1||true");
+  });
+});
