@@ -93,6 +93,7 @@ describe("CLI", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       daysSinceLastPurchase: 39,
+      daysSincePreviousVisit: 39,
       deviceClass: "phone",
       engagementSegment: "reactivated",
       firstTouchCampaign: "spring",

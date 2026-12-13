@@ -15,6 +15,7 @@ A local test harness and 12 reusable Adobe Target profile scripts. Run scripts a
 | `visitCount` | sessions seen, counting this one |
 | `purchaseCount` | orders, ignoring consecutive repeats of the same `orderId` |
 | `daysSinceLastPurchase` | whole days since the last order, unset until the first |
+| `daysSincePreviousVisit` | whole days between the previous session and this one, unset in the first session |
 | `lifetimeOrderValue` | total order value, ignoring consecutive repeats of the same order |
 | `firstTouchCampaign` | first `utm_campaign` ever, set once |
 | `lastTouchCampaign` | most recent `utm_campaign` |
