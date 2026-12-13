@@ -101,7 +101,8 @@ describe("runScript", () => {
   });
 
   it("wraps thrown values that cannot be turned into text without throwing itself", () => {
-    const run = (source: string) => runScript({ name: "bad", source }, {}, createVisitorState(), { timeoutMs: 50 });
+    // None of these hang, so the budget only has to outlast a busy machine.
+    const run = (source: string) => runScript({ name: "bad", source }, {}, createVisitorState(), roomy);
     expect(run("throw Object.create(null);").error?.message).toBe("Script threw a value that cannot be read as text");
     expect(run("throw { toString: function () { throw 1; } };").error?.message).toBe("Script threw a value that cannot be read as text");
     expect(run("throw { get message() { throw 1; } };").error?.message).toBe("[object Object]");
