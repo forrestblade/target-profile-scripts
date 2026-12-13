@@ -92,6 +92,7 @@ describe("CLI", () => {
     const result = cli("run", ...scriptFiles(), "--requests", "examples/journey.json", "--json");
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
+      activitiesSeen: ",101,202,",
       daysSinceLastPurchase: 39,
       daysSincePreviousVisit: 39,
       deviceClass: "phone",
