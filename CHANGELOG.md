@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `tps run --table` prints `user.*` after every request, one column per script.
+- `tps --version`.
+- `examples/journey.json`: one visitor over three sessions that exercises every shipped script.
+- Package metadata for npm: typed `exports`, `types`, keywords, `prepublishOnly` running typecheck, tests and build, and `./scripts/*` as an export path.
+- Coverage with `@vitest/coverage-v8` and thresholds (`npm run coverage`).
+- CI on Node 22, 24 and 26, a coverage summary on the job page, and a smoke test that packs the package, installs the tarball into an empty project and runs `tps`, the ESM import and the types.
+
+### Fixed
+
+- `tps --help` exits 0 instead of 2.
+- A missing script, a missing or invalid requests file, or an unknown option prints one line and exits 2 instead of a stack trace.
+- `npm run build` clears `dist/` first, so a renamed source file cannot leave a stale module in the package.
+
+## [0.1.0]
+
+First version, not published.
+
+- Runtime mirroring Adobe Target's profile-script objects: `page`, `landing`, `referrer`, `mbox`, `profile`, `user`, with visitor attributes, profile parameters and per-script locals persisting across requests.
+- Linter for Target's limits: ES5 syntax, script length, loop counts, regexes, unsupported globals and cross-script dependencies.
+- `simulate`, `Journey` and the `tps lint` and `tps run` commands.
+- Twelve profile scripts: `visitCount`, `purchaseCount`, `daysSinceLastPurchase`, `lifetimeOrderValue`, `firstTouchCampaign`, `lastTouchCampaign`, `lastCategoryViewed`, `regionBucket`, `deviceClass`, `engagementSegment`, `qaFlag`, `loyaltyTier`.
