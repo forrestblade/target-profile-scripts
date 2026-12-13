@@ -292,9 +292,35 @@ describe("runScript promises a script leaves rejected", () => {
     expect(run("Promise.reject(1); for (;;) {}", 100).result.error?.message).toMatch(/timed out/i);
   });
 
+  it("handles a rejection even when the script hid Promise's constructor behind a getter", () => {
+    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;", 200);
+    expect(result.error?.message).toMatch(/rejected that nothing handled: 1$/);
+  });
+
   it("catches a rejection left by a toJSON while the result is stored", () => {
     const { result } = run("return { toJSON: function () { Promise.reject('json'); return 1; } };");
     expect(result.error?.message).toMatch(/rejected that nothing handled: json$/);
+  });
+});
+
+describe("runScript on a frozen promise with a constructor getter that never returns", () => {
+  it("fails on time instead of hanging, and the one promise it could not handle reaches the process", async () => {
+    const others = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    let leaked = 0;
+    process.on("unhandledRejection", () => (leaked += 1));
+    try {
+      const source = "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
+      const state = createVisitorState({ frozen: "keep" });
+      const result = runScript({ name: "frozen", source }, {}, state, { timeoutMs: 100 });
+      expect(result.error?.message).toBe("Script execution timed out after 100ms");
+      expect(state.attributes.frozen).toBe("keep");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(leaked).toBe(1);
+    } finally {
+      process.removeAllListeners("unhandledRejection");
+      for (const other of others) process.on("unhandledRejection", other);
+    }
   });
 });
 
