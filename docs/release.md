@@ -25,14 +25,16 @@ Run from `~/code/target-profile-scripts`. Needs an npm account with two-factor a
 
 ### 1. Bring the work onto main
 
-The agent branches are a straight line on top of `main`, each one starting where an earlier one ends, so `main` fast-forwards to the top one: the branch that contains all the others. Merge that one; merging any branch below it leaves out the commits above it. Set `top` to it (on 2026-12-13 that was `agent/review-fixes`, on top of `agent/runner-limits`) and check before merging:
+The agent branches are a straight line on top of `main`, each one starting where an earlier one ends, so `main` fast-forwards to the top one: the branch that contains all the others. Merge that one; merging any branch below it leaves out the commits above it. Find it rather than trusting a name written here, because new agent work moves it:
 
-    top=agent/review-fixes
-    for b in $(git for-each-ref --format='%(refname:short)' refs/heads/agent/); do
-      git merge-base --is-ancestor "$b" "$top" || echo "not in $top: $b"
-    done
+    top=$(git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r b; do
+      git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r o; do
+        git merge-base --is-ancestor "$o" "$b" || echo missing
+      done | grep -q missing || echo "$b"
+    done | head -n 1)
+    echo "top: ${top:-none}"
 
-It prints nothing when `$top` holds every agent branch. If it names one, that branch is either the real top or forked off the line; sort it out before going on. Then:
+It prints the branch that holds every agent branch (`agent/flaky-hunt` on 2026-12-13). `top: none` means one branch forked off the line; sort it out before going on. Works in zsh and bash. Then:
 
     git switch main
     git pull --ff-only
