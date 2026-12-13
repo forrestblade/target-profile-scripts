@@ -5,7 +5,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+outside=$(mktemp -d)
+trap 'rm -rf "$work" "$outside"' EXIT
 
 cd "$root"
 tarball=$(npm pack --silent --pack-destination "$work")
@@ -16,6 +17,23 @@ npm install --no-audit --no-fund "./$tarball" >/dev/null
 
 npx --no-install tps --version
 npx --no-install tps lint node_modules/target-profile-scripts/scripts/*.js
+
+# The README's quick start, line for line, with its documented output.
+expect() { if [ "$1" != "$2" ]; then printf 'expected:\n%s\ngot:\n%s\n' "$2" "$1" >&2; exit 1; fi; }
+out=$(npx tps lint node_modules/target-profile-scripts/scripts/visitCount.js)
+expect "$out" "ok   visitCount  413 chars, ~344 instructions, 0 errors, 0 warnings"
+echo '[{"mbox":{"name":"home"}},{"mbox":{"name":"home"},"user":{"isNewSession":true}}]' > visits.json
+out=$(npx tps run node_modules/target-profile-scripts/scripts/visitCount.js --requests visits.json --json)
+expect "$out" '{
+  "visitCount": 2
+}'
+echo "quick start ok"
+
+# `npx --package <spec> tps` picks this package's bin; outside a project the spec is
+# the npm name, here the tarball, run from a folder with no node_modules.
+out=$(cd "$outside" && npx --yes --package "$work/$tarball" tps --version)
+expect "$out" "$(node -p 'require("./node_modules/target-profile-scripts/package.json").version')"
+echo "npx --package ok"
 
 node --input-type=module -e '
 import { createRequire } from "node:module";
