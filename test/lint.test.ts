@@ -63,6 +63,9 @@ if (mbox.name == 'orderThankyouPage') {
     expect(rules("for (var i = 100; i > 0; i--) {} return i;")).toContain("loop-iterations");
     expect(rules("for (var i = 0; i < 10; i--) {} return i;")).toContain("open-ended-loop");
     expect(rules("for (var i = 0; i < 10; i++) { i--; } return i;")).toContain("open-ended-loop");
+    expect(rules("for (var i = 0; i < 10; i++) { var i = 0; } return i;")).toContain("open-ended-loop");
+    expect(rules("for (var i = 0; i < 10; i++) { for (i in {}) {} } return i;")).toContain("open-ended-loop");
+    expect(rules("for (var i = 0; i < 10; i++) { var i; var j = i; } return i;")).not.toContain("open-ended-loop");
   });
 
   it("reads the bound of a loop whose counter was declared earlier", () => {

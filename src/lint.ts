@@ -173,8 +173,17 @@ function simpleLoopIterations(forNode: Node): number | null {
   if (from === null || to === null) return null;
 
   let counterChanged = false;
+  // Anything that writes the counter: i = .., i += .., i++, var i = .. (var does not
+  // make a new scope in ES5) and for (i in ..) / for (var i in ..).
   walk(forNode.body, (n) => {
-    const target = n.type === "AssignmentExpression" ? n.left as Node : n.type === "UpdateExpression" ? n.argument as Node : null;
+    let target: Node | null = null;
+    if (n.type === "AssignmentExpression") target = n.left as Node;
+    else if (n.type === "UpdateExpression") target = n.argument as Node;
+    else if (n.type === "VariableDeclarator" && n.init) target = n.id as Node;
+    else if (n.type === "ForInStatement") {
+      const left = n.left as Node;
+      target = left.type === "VariableDeclaration" ? (left.declarations as Node[])[0].id as Node : left;
+    }
     if (target?.type === "Identifier" && target.name === variable.name) counterChanged = true;
   });
   if (counterChanged) return null;

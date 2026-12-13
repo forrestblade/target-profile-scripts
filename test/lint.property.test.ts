@@ -186,6 +186,18 @@ describe("loop iteration limit at the boundary", () => {
     );
   });
 
+  it("does not count a loop whose body changes the counter", () => {
+    const change = fc.constantFrom("i = 0;", "i += 1;", "i--;", "var i = 0;", "i = i;", "for (i in { a: 1 }) {}", "for (var i in { a: 1 }) {}");
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 60 }), change, (end, body) => {
+        const source = `var n = 0; for (var i = 0; i < ${end}; i++) { n++; ${body} } return n;`;
+        const r = lint(source);
+        expect(rulesOf(r)).toContain("open-ended-loop");
+        expect(rulesOf(r)).not.toContain("loop-iterations");
+      }),
+    );
+  });
+
   it("warns at 51 iterations and not at 50, for one loop or several in total", () => {
     fc.assert(
       fc.property(fc.array(fc.integer({ min: 0, max: 60 }), { minLength: 1, maxLength: 4 }), (counts) => {
