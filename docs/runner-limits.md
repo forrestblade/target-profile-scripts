@@ -2,6 +2,14 @@
 
 What `runScript` guards against, and what it does not. Measured on Forrest's MacBook Pro (M3 Pro, 18 GB) on Node 22.16, 24.24 and 26.15 unless a line says otherwise, on 2026-12-13, with other work running on the machine, so treat the timings as rough.
 
+## What a script can reach
+
+Every object a script can reach is made inside its own context: the global starts empty with no prototype, `page`, `landing`, `referrer`, `mbox`, `profile`, `user`, `crs` and `console` are copies built there, and their methods take strings in and hand back primitives or JSON copies. So `mbox.constructor.constructor('return process')()` and the same trick through any method, array, stored attribute, error the runner threw, or the global get the context's own `Function`, which has no `process`. `test/run.test.ts` tries each of those paths. `tps lint` flags `x.constructor.constructor` as a `forbidden-global` error.
+
+This closes the known way out, not every one. Node's `vm` is not a security boundary, and a script can still spend its whole time budget or, with a long budget, all of the heap (below). Run untrusted scripts only in a process you are willing to lose.
+
+Values a script keeps with `user.setLocal` go back to it as they are, except objects made outside any script, which come back as JSON copies. Two consequences: a library caller's own objects in `state.locals` come back as copies, and so does a script's object with no prototype.
+
 ## Time
 
 Each run has one budget, `timeoutMs` (100 ms by default). Every call into the script's context gets what is left of it: the body with its promise jobs, reading the return value as JSON, and describing a thrown or rejected value. When it runs out the result is `Script execution timed out after <timeoutMs>ms`.
@@ -9,11 +17,11 @@ Each run has one budget, `timeoutMs` (100 ms by default). Every call into the sc
 Two small overruns remain:
 
 - V8 stops a script between steps, not inside one built-in call. `new Array(1e7).fill(1.5)` in a loop ran 174 ms on a 100 ms budget.
-- Handling promises the script left rejected gets at least 20 ms after the budget is spent, so they can be marked handled even after a time-out. It takes microseconds unless the script froze a promise and put a `constructor` getter on its prototype chain.
+- Handling promises the script left rejected gets at least 20 ms per step (attaching handlers, then reading reasons) after the budget is spent, so they can be marked handled even after a time-out. It takes microseconds unless the script froze a promise and put a `constructor` getter on its prototype chain.
 
 ## Rejected promises
 
-`node:v8` promise hooks record the promises a run creates and which ones something waits on (`.then`, `.catch`, `await`, `Promise.all`). After the run each of the rest gets a rejection handler, made in the script's context before the body ran, which marks it handled at once. The reasons are read when there is budget left and no other error, and the first is reported as `script "<name>" left a promise rejected that nothing handled: <reason>` (`left N promises rejected ...; the first: <reason>` for more).
+`node:v8` promise hooks record the promises a run creates and which ones something waits on (`.then`, `.catch`, `await`, `Promise.all`). After the run each of the rest gets a rejection handler, made in the script's context before the body ran, which marks it handled at once. The handlers are attached from a separate context, so nothing of the runner's sits on the script's global while script code could run; the script's context then drains its job queue to record the reasons. The reasons are read when there is budget left and no other error, and the first is reported as `script "<name>" left a promise rejected that nothing handled: <reason>` (`left N promises rejected ...; the first: <reason>` for more).
 
 Not covered: a promise the script froze while a getter on `constructor` in its prototype chain never returns. Marking it would run that getter; the run fails on time without hanging, and that promise reaches the process as an unhandled rejection. The `tps` binary keeps a process listener that reports it in one line and exits 1. A library caller would see Node's default behaviour for it.
 

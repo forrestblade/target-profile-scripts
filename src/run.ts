@@ -115,7 +115,8 @@ const FIXED_CLOCK_PRELUDE = `
  * which is what Adobe documents for server-side scripts. Promise jobs a script
  * queues run before this returns and count against its time budget. A promise
  * the script leaves rejected with nothing to handle it is reported as the run's
- * error, and never reaches the process as an unhandled rejection.
+ * error, and does not reach the process as an unhandled rejection, except for a
+ * promise the script froze behind a `constructor` getter that never returns.
  *
  * Every object the script can reach is made inside its context, so no constructor
  * chain leads back to the host's Function and `process`. That closes the known path
