@@ -185,7 +185,7 @@ tps: Adobe Target profile scripts, locally
   tps --help | --version
 
 Options for run:
-  --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
+  --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, crs, now }
   --json              print the final user.* attributes as JSON only (errors go to stderr)
   --table             print user.* after every request as a table, one column per script
   --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
