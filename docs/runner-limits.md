@@ -19,6 +19,16 @@ Two small overruns remain:
 - V8 stops a script between steps, not inside one built-in call. `new Array(1e7).fill(1.5)` in a loop ran 174 ms on a 100 ms budget.
 - Handling promises the script left rejected gets at least 20 ms per step (attaching handlers, then reading reasons) after the budget is spent, so they can be marked handled even after a time-out. It takes microseconds unless the script froze a promise and put a `constructor` getter on its prototype chain.
 
+## Thrown values
+
+A script can throw anything, including a Proxy whose traps never return or an object whose `stack`, `message` or `code` getter never returns. The runner reads such a value only inside the script's context, under what is left of the budget:
+
+- Every call into the context catches what the script threw there and hands it back as a value. When an exception leaves `vm.runInContext`, Node reads its `stack` after the time limit is over, so a `stack` getter that never returns hung the runner on Node 22.24, 24.24 and 26.15 alike.
+- On the runner's side a thrown value is checked only with `util.types.isProxy`, `instanceof` on a value that is not a Proxy, and an own data property `code` for a time-out. None of those runs script code.
+- The description is read by index, not by destructuring, so a replaced `Array.prototype[Symbol.iterator]` is never called, and the value sits on the global under a random name.
+
+A value that cannot be read in time becomes `Script threw a value that cannot be read as text`. `test/run.test.ts` throws each of these.
+
 ## Rejected promises
 
 `node:v8` promise hooks record the promises a run creates and which ones something waits on (`.then`, `.catch`, `await`, `Promise.all`). After the run each of the rest gets a rejection handler, made in the script's context before the body ran, which marks it handled at once. The handlers are attached from a separate context, so nothing of the runner's sits on the script's global while script code could run; the script's context then drains its job queue to record the reasons. The reasons are read when there is budget left and no other error, and the first is reported as `script "<name>" left a promise rejected that nothing handled: <reason>` (`left N promises rejected ...; the first: <reason>` for more).
