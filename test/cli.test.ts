@@ -22,6 +22,12 @@ describe("CLI", () => {
     expect(result.stdout).toContain("0 errors, 0 warnings");
   });
 
+  it("adds an account line with the combined estimate when linting several scripts", () => {
+    const result = cli("lint", ...scriptFiles());
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/^all \d+ scripts  ~\d+ instructions per mbox call$/m);
+  });
+
   it("fails non-ES5 syntax with exit code 1", () => {
     const result = cli("lint", "test/fixtures/non-es5.js");
     expect(result.status, result.stderr).toBe(1);

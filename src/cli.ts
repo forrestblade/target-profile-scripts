@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { lint, type Problem } from "./lint.js";
+import { lintAll, type Problem } from "./lint.js";
 import { loadScripts } from "./load.js";
 import type { RequestInput } from "./run.js";
 import { simulate, type Simulation } from "./simulate.js";
@@ -75,15 +75,18 @@ function cmdLint(files: string[]): number {
     return 2;
   }
   const scripts = readScripts(files);
-  const names = scripts.map((s) => s.name);
+  const account = lintAll(scripts);
   let failed = 0;
-  for (const script of scripts) {
-    const r = lint(script.source, { name: script.name, otherScriptNames: names });
+  for (const r of account.scripts) {
     const errors = r.problems.filter((p) => p.severity === "error").length;
     const warnings = r.problems.filter((p) => p.severity === "warning").length;
-    console.log(`${r.ok ? "ok  " : "FAIL"} ${script.name}  ${r.stats.length} chars, ~${r.stats.estimatedInstructions} instructions, ${errors} errors, ${warnings} warnings`);
+    console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}  ${r.stats.length} chars, ~${r.stats.estimatedInstructions} instructions, ${errors} errors, ${warnings} warnings`);
     for (const p of r.problems) console.log(fmt(p));
     if (!r.ok) failed += 1;
+  }
+  if (scripts.length > 1) {
+    console.log(`all ${scripts.length} scripts  ~${account.totalEstimatedInstructions} instructions per mbox call`);
+    for (const p of account.problems) console.log(fmt(p));
   }
   return failed ? 1 : 0;
 }

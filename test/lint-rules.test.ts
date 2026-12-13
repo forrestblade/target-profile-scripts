@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { lint, LIMITS, RULES, type RuleId } from "../src/lint.js";
+import { lint, lintAll, LIMITS, RULES, type RuleId } from "../src/lint.js";
 
 /**
  * One case per rule: a script that must trigger it and a close one that must
  * not. The first test fails if a rule is added to RULES without a case here.
  */
 const wrap = (body: string) => `try {\n${body}\n} catch (e) {\n  return;\n}`;
+const calls = (n: number) => Array.from({ length: n }, (_, i) => `var a${i} = mbox.param('p${i}');`).join("\n");
 
-const cases: Record<RuleId, { bad: string; good: string }> = {
+const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts">, { bad: string; good: string }> = {
   "es5-syntax": { bad: "let x = 1; return x;", good: "var x = 1; return x;" },
   "undefined-variable": {
     bad: "return visits + 1;",
@@ -48,7 +49,7 @@ const rules = (src: string) => lint(src, { name: "self", otherScriptNames: ["sel
 
 describe("lint rules", () => {
   it("has a case for every rule", () => {
-    const covered = Object.keys(cases).sort();
+    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts"].sort();
     expect(covered).toEqual(Object.keys(RULES).sort());
   });
 
@@ -99,5 +100,27 @@ describe("loop budget", () => {
     const once = lint("var s = parseInt('1', 10); return s;").stats.estimatedInstructions;
     const tenTimes = lint("var s = 0; for (var i = 0; i < 10; i++) { s += parseInt('1', 10); } return s;").stats.estimatedInstructions;
     expect(tenTimes).toBeGreaterThan(once * 10);
+  });
+});
+
+describe("account limits", () => {
+  it("total-instructions warns when all scripts together pass 5,000", () => {
+    const heavy = (n: number) => ({ name: `s${n}`, source: wrap(calls(15) + "\nreturn 1;") });
+    const two = lintAll([heavy(1), heavy(2)]);
+    expect(two.problems.map((p) => p.rule)).not.toContain("total-instructions");
+    const four = lintAll([heavy(1), heavy(2), heavy(3), heavy(4)]);
+    expect(four.totalEstimatedInstructions).toBeGreaterThan(LIMITS.maxTotalInstructions);
+    expect(four.problems).toContainEqual(expect.objectContaining({ rule: "total-instructions", severity: "warning" }));
+    expect(four.ok).toBe(true);
+  });
+
+  it("max-active-scripts warns above 300 scripts", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, source: "return 1;" }));
+    expect(lintAll(many(300)).problems.map((p) => p.rule)).not.toContain("max-active-scripts");
+    expect(lintAll(many(301)).problems).toContainEqual(expect.objectContaining({ rule: "max-active-scripts", severity: "warning" }));
+  });
+
+  it("is not ok when any one script has an error", () => {
+    expect(lintAll([{ name: "a", source: "return 1;" }, { name: "b", source: "return b2;" }]).ok).toBe(false);
   });
 });

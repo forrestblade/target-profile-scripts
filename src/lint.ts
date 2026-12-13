@@ -48,6 +48,8 @@ export const LIMITS = {
   maxLoopIterations: 50,
   maxInstructions: 2000,
   callCost: 100,
+  maxTotalInstructions: 5000,
+  maxActiveScripts: 300,
 } as const;
 
 /** Every rule the linter reports, with its default severity and the source of the rule. */
@@ -66,6 +68,8 @@ export const RULES = {
   "console": { severity: "warning", basis: "Adobe: console.log outputs nothing because scripts run server-side." },
   "no-return": { severity: "warning", basis: "The return value becomes user.<name>; a script that never returns sets nothing." },
   "no-try-catch": { severity: "info", basis: "Adobe: if all fails, wrap the script in a try/catch." },
+  "total-instructions": { severity: "warning", basis: "Adobe recommends fewer than 5,000 instructions across all scripts." },
+  "max-active-scripts": { severity: "warning", basis: "Adobe: active profile scripts should not exceed 300." },
 } as const satisfies Record<string, { severity: Severity; basis: string }>;
 
 export type RuleId = keyof typeof RULES;
@@ -402,3 +406,45 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
   return { name, ok: !problems.some((p) => p.severity === "error"), problems, stats };
 }
 
+export interface AccountLintResult {
+  scripts: LintResult[];
+  /** Problems that come from the scripts together, not from one script. */
+  problems: Problem[];
+  totalEstimatedInstructions: number;
+  /** True when no script has an error. */
+  ok: boolean;
+}
+
+export interface AccountLintOptions {
+  maxTotalInstructions?: number;
+  maxActiveScripts?: number;
+}
+
+/**
+ * Lints every active script in an account together: each script on its own,
+ * plus Adobe's account-wide limits, since every active script runs on every
+ * mbox call.
+ */
+export function lintAll(scripts: { name: string; source: string }[], options: AccountLintOptions = {}): AccountLintResult {
+  const names = scripts.map((s) => s.name);
+  const results = scripts.map((s) => lint(s.source, { name: s.name, otherScriptNames: names }));
+  const total = results.reduce((sum, r) => sum + r.stats.estimatedInstructions, 0);
+  const maxTotal = options.maxTotalInstructions ?? LIMITS.maxTotalInstructions;
+  const maxScripts = options.maxActiveScripts ?? LIMITS.maxActiveScripts;
+  const problems: Problem[] = [];
+  if (total > maxTotal) {
+    problems.push({
+      rule: "total-instructions",
+      severity: "warning",
+      message: `All scripts together estimate ${total} instructions per mbox call; Adobe recommends fewer than ${maxTotal}.`,
+    });
+  }
+  if (scripts.length > maxScripts) {
+    problems.push({
+      rule: "max-active-scripts",
+      severity: "warning",
+      message: `${scripts.length} active scripts; Adobe says not to exceed ${maxScripts}.`,
+    });
+  }
+  return { scripts: results, problems, totalEstimatedInstructions: total, ok: results.every((r) => r.ok) };
+}
