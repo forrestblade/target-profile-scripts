@@ -1,0 +1,118 @@
+import { readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { runScript, type RequestInput, type RunResult } from "../src/run.js";
+import { simulate } from "../src/simulate.js";
+import { createVisitorState, type VisitorState } from "../src/user.js";
+import { es5Script, request } from "./arbitraries.js";
+import { script } from "./helpers.js";
+
+// A generous wall-clock cap: these properties are about results, and a busy CI
+// machine with coverage on must not turn a slow run into a different answer.
+const options = { timeoutMs: 2_000 };
+
+/** A visitor that has been seen before, with attributes, locals and profile parameters. */
+const visitor: fc.Arbitrary<VisitorState> = fc
+  .record({
+    attributes: fc.dictionary(fc.constantFrom("s", "x", "visitCount", "purchaseCount"), fc.oneof(fc.string({ maxLength: 8 }), fc.integer())),
+    locals: fc.dictionary(fc.constantFrom("x", "orderId", "visits"), fc.oneof(fc.string({ maxLength: 8 }), fc.integer())),
+    profileParams: fc.dictionary(fc.constantFrom("tier", "visits"), fc.string({ maxLength: 8 })),
+  })
+  .map(({ attributes, locals, profileParams }) => {
+    const state = createVisitorState(attributes);
+    state.locals.s = Object.assign(Object.create(null), locals);
+    Object.assign(state.profileParams, profileParams);
+    return state;
+  });
+
+/** A deep copy that keeps the null prototypes createVisitorState uses. */
+function cloneState(state: VisitorState): VisitorState {
+  const copy = createVisitorState(structuredClone({ ...state.attributes }));
+  for (const [name, locals] of Object.entries(state.locals)) copy.locals[name] = Object.assign(Object.create(null), structuredClone({ ...locals }));
+  Object.assign(copy.profileParams, state.profileParams);
+  return copy;
+}
+
+/** What a run produced, in plain data so results from two vm contexts compare. */
+function outcome(result: RunResult, state: VisitorState) {
+  const plain = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v) ?? "null"));
+  return {
+    value: plain(result.value),
+    error: result.error && `${result.error.name}: ${result.error.message}`,
+    attributes: plain({ ...state.attributes }),
+    locals: plain(Object.fromEntries(Object.entries(state.locals).map(([k, v]) => [k, { ...v }]))),
+    profileParams: { ...state.profileParams },
+  };
+}
+
+const scriptsDir = fileURLToPath(new URL("../scripts/", import.meta.url));
+// trafficBucket draws Math.random() on purpose; every other shipped script is a function of its inputs.
+const deterministic = readdirSync(scriptsDir)
+  .filter((f) => f.endsWith(".js") && f !== "trafficBucket.js")
+  .map((f) => script(f.replace(/\.js$/, "")));
+
+describe("runScript on random scripts", () => {
+  it("never throws to the caller and keeps user.<name> in step with the value returned", () => {
+    fc.assert(
+      fc.property(es5Script, request, visitor, (source, req, state) => {
+        const before = { ...state.attributes };
+        const result = runScript({ name: "s", source }, req, state, options);
+        if (result.error) {
+          expect(result.value).toBeUndefined();
+          expect(result.error).toBeInstanceOf(Error);
+        }
+        if (result.value === undefined) expect(state.attributes.s).toEqual(before.s);
+        else expect(state.attributes.s).toBe(result.value);
+      }),
+    );
+  });
+
+  it("gives the same result and leaves the same profile when run twice on copies of one profile", () => {
+    fc.assert(
+      fc.property(es5Script, request, visitor, (source, req, state) => {
+        const first = cloneState(state);
+        const second = cloneState(state);
+        const a = outcome(runScript({ name: "s", source }, req, first, options), first);
+        const b = outcome(runScript({ name: "s", source }, req, second, options), second);
+        expect(b).toEqual(a);
+      }),
+    );
+  });
+
+  it("does not change the request it was given", () => {
+    fc.assert(
+      fc.property(es5Script, request, visitor, (source, req, state) => {
+        const copy = structuredClone(req);
+        runScript({ name: "s", source }, req, state, options);
+        expect(req).toEqual(copy);
+      }),
+    );
+  });
+});
+
+describe("shipped scripts are deterministic", () => {
+  it("each gives the same result twice on copies of one profile, for any request", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...deterministic), request, visitor, (s, req, state) => {
+        const first = cloneState(state);
+        const second = cloneState(state);
+        const a = outcome(runScript(s, req, first, options), first);
+        const b = outcome(runScript(s, req, second, options), second);
+        expect(b).toEqual(a);
+      }),
+    );
+  });
+
+  it("replaying the same requests twice gives the same journey", () => {
+    fc.assert(
+      fc.property(fc.array(request, { minLength: 1, maxLength: 5 }), (requests: RequestInput[]) => {
+        const a = simulate(deterministic, requests, options);
+        const b = simulate(deterministic, requests, options);
+        const steps = (sim: typeof a) => JSON.parse(JSON.stringify(sim.steps.map((s) => ({ attributes: s.attributes, errors: s.results.map((r) => r.error?.message) }))));
+        expect(steps(b)).toEqual(steps(a));
+      }),
+      { numRuns: 30 },
+    );
+  });
+});
