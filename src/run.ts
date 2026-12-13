@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import { createMbox, type TargetMbox } from "./mbox.js";
@@ -313,7 +314,7 @@ function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, 
     CALL.runInContext(caller, { timeout: timeout() });
     if (read) DRAIN.runInContext(context, { timeout: timeout() });
   } catch (e) {
-    throw (e as { code?: unknown } | null)?.code === TIMEOUT ? clock.timedOut() : e;
+    throw isTimeout(e) ? clock.timedOut() : e;
   } finally {
     delete caller.call;
   }
@@ -368,12 +369,32 @@ class Budget {
 
 const TIMEOUT = "ERR_SCRIPT_EXECUTION_TIMEOUT";
 
+/**
+ * Whether a thrown value is an error of this realm: ours (the time limit, a value that
+ * cannot be stored). Anything else came from the script's context and is read only
+ * there, under its budget: on this side a Proxy trap or a getter would run with no time
+ * limit. For an object that is not a Proxy, `instanceof` only walks prototypes.
+ */
+function ours(e: unknown): e is Error {
+  return typeof e === "object" && e !== null && !types.isProxy(e) && e instanceof Error;
+}
+
+/**
+ * Whether a thrown value is a time-out: ours, or Node's, which Node makes in the script's
+ * context. Reads only an own data property, so no getter of the script runs.
+ */
+function isTimeout(e: unknown): boolean {
+  if (typeof e !== "object" || e === null || types.isProxy(e)) return false;
+  const code = Object.getOwnPropertyDescriptor(e, "code");
+  return code !== undefined && "value" in code && code.value === TIMEOUT;
+}
+
 /** Runs code in the script's context with what is left of the budget. */
 function inContext(code: string, context: vm.Context, clock: Budget, filename?: string): unknown {
   try {
     return vm.runInContext(code, context, { filename, timeout: clock.left() });
   } catch (e) {
-    if ((e as { code?: unknown } | null)?.code === TIMEOUT) throw clock.timedOut();
+    if (isTimeout(e)) throw clock.timedOut();
     throw e;
   }
 }
@@ -443,7 +464,7 @@ const DESCRIBE_THROWN = `(function (e) {
  * this realm. Errors from this realm (the time limit) pass through.
  */
 function toError(e: unknown, context: vm.Context, clock: Budget): Error {
-  if (e instanceof Error) return e;
+  if (ours(e)) return e;
   let described: [string | undefined, string | undefined, string | undefined] = [undefined, undefined, undefined];
   try {
     context.__tpsThrown = e;

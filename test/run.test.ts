@@ -142,6 +142,25 @@ describe("runScript", () => {
   });
 });
 
+describe("runScript on thrown values with traps", () => {
+  // Each of these hung the runner for good: the host read the value outside any time limit.
+  const run = (source: string) => runScript({ name: "trap", source }, {}, createVisitorState(), { timeoutMs: 300 });
+
+  it("does not run a Proxy's getPrototypeOf trap on a thrown value or a rejection reason", () => {
+    const proxy = "new Proxy({}, { getPrototypeOf: function () { for (;;) {} } })";
+    expect(run(`throw ${proxy};`).error?.message).toBe("[object Object]");
+    expect(run(`Promise.reject(${proxy}); return 1;`).error?.message).toBe('script "trap" left a promise rejected that nothing handled: [object Object]');
+  });
+
+  it("does not read a code getter on a thrown value, an error of the script or one thrown by toJSON", () => {
+    expect(run("throw { get code() { for (;;) {} } };").error?.message).toBe("[object Object]");
+    expect(run("var e = new Error('x'); Object.defineProperty(e, 'code', { get: function () { for (;;) {} } }); throw e;").error?.message).toBe("x");
+    expect(run("return { toJSON: function () { throw { get code() { for (;;) {} } }; } };").error?.message).toBe(
+      "returned value cannot be stored: [object Object]",
+    );
+  });
+});
+
 describe("runScript return values", () => {
   // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 300 ms.
   const run = (source: string, timeoutMs = 2_000) => {
