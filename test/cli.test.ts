@@ -33,4 +33,35 @@ describe("CLI", () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("unknown command");
   });
+
+  it("prints help with exit code 0", () => {
+    const result = cli("--help");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("tps lint");
+  });
+
+  it("prints the package version", () => {
+    const result = cli("--version");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it("reports a missing script without a stack trace", () => {
+    const result = cli("lint", "does-not-exist.js");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("cannot read script");
+    expect(result.stderr).not.toContain("    at ");
+  });
+
+  it("reports a requests file that is not a JSON array", () => {
+    const result = cli("run", "scripts/visitCount.js", "--requests", "package.json");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("must hold a JSON array");
+  });
+
+  it("reports an unknown option with exit code 2", () => {
+    const result = cli("lint", "--nope");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Unknown option");
+  });
 });

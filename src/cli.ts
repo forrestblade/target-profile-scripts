@@ -10,11 +10,44 @@ const USAGE = `tps: Adobe Target profile scripts, locally
 
   tps lint <script.js>...                 check scripts against Target's limits (exit 1 on errors)
   tps run <script.js>... --requests f.json  replay a JSON array of requests through the scripts
+  tps --help | --version
 
 Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
   --json              print the final user.* attributes as JSON only
 `;
+
+class InputError extends Error {}
+
+function version(): string {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+  return pkg.version;
+}
+
+function readScripts(files: string[]) {
+  try {
+    return loadScripts(files);
+  } catch (err) {
+    throw new InputError(`cannot read script: ${(err as Error).message}`);
+  }
+}
+
+function readRequests(file: string): RequestInput[] {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    throw new InputError(`cannot read requests: ${(err as Error).message}`);
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new InputError(`${file} is not valid JSON: ${(err as Error).message}`);
+  }
+  if (!Array.isArray(data)) throw new InputError(`${file} must hold a JSON array of requests`);
+  return data as RequestInput[];
+}
 
 function fmt(p: Problem): string {
   const where = p.line ? `:${p.line}:${p.column ?? 1}` : "";
@@ -26,7 +59,7 @@ function cmdLint(files: string[]): number {
     console.error(USAGE);
     return 2;
   }
-  const scripts = loadScripts(files);
+  const scripts = readScripts(files);
   const names = scripts.map((s) => s.name);
   let failed = 0;
   for (const script of scripts) {
@@ -45,8 +78,8 @@ function cmdRun(files: string[], requestsFile: string | undefined, json: boolean
     console.error(USAGE);
     return 2;
   }
-  const scripts = loadScripts(files);
-  const requests = JSON.parse(readFileSync(requestsFile, "utf8")) as RequestInput[];
+  const scripts = readScripts(files);
+  const requests = readRequests(requestsFile);
   const sim = simulate(scripts, requests);
   if (json) {
     console.log(JSON.stringify(sim.state.attributes, null, 2));
@@ -63,22 +96,50 @@ function cmdRun(files: string[], requestsFile: string | undefined, json: boolean
   return sim.errors.length ? 1 : 0;
 }
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: { requests: { type: "string" }, json: { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
-});
-const [command, ...files] = positionals;
+function main(argv: string[]): number {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        requests: { type: "string" },
+        json: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "v" },
+      },
+    });
+  } catch (err) {
+    console.error(`${(err as Error).message}\n${USAGE}`);
+    return 2;
+  }
+  const { values, positionals } = parsed;
+  const [command, ...files] = positionals;
 
-let code: number;
-if (values.help || !command) {
-  console.log(USAGE);
-  code = command ? 0 : 2;
-} else if (command === "lint") {
-  code = cmdLint(files);
-} else if (command === "run") {
-  code = cmdRun(files, values.requests, values.json ?? false);
-} else {
+  if (values.version) {
+    console.log(version());
+    return 0;
+  }
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  try {
+    if (command === "lint") return cmdLint(files);
+    if (command === "run") return cmdRun(files, values.requests, values.json ?? false);
+  } catch (err) {
+    if (err instanceof InputError) {
+      console.error(`tps: ${err.message}`);
+      return 2;
+    }
+    throw err;
+  }
+  if (!command) {
+    console.error(USAGE);
+    return 2;
+  }
   console.error(`unknown command: ${command}\n${USAGE}`);
-  code = 2;
+  return 2;
 }
-process.exit(code);
+
+process.exit(main(process.argv.slice(2)));
