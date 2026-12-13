@@ -138,12 +138,21 @@ function simpleLoopIterations(forNode: Node): number | null {
   const init = forNode.init as Node | null;
   const test = forNode.test as Node | null;
   const update = forNode.update as Node | null;
-  if (init?.type !== "VariableDeclaration" || test?.type !== "BinaryExpression" || update?.type !== "UpdateExpression") return null;
-  const declarations = init.declarations as Node[];
-  if (declarations.length !== 1) return null;
-  const declaration = declarations[0];
-  const variable = declaration.id as Node;
-  const start = declaration.init as Node | null;
+  if (test?.type !== "BinaryExpression" || update?.type !== "UpdateExpression") return null;
+  // `var i = 0` or `i = 0` (counter declared earlier, common in ES5).
+  let variable: Node;
+  let start: Node | null;
+  if (init?.type === "VariableDeclaration") {
+    const declarations = init.declarations as Node[];
+    if (declarations.length !== 1) return null;
+    variable = declarations[0].id as Node;
+    start = declarations[0].init as Node | null;
+  } else if (init?.type === "AssignmentExpression" && init.operator === "=") {
+    variable = init.left as Node;
+    start = init.right as Node;
+  } else {
+    return null;
+  }
   const left = test.left as Node;
   const end = test.right as Node;
   const updated = update.argument as Node;

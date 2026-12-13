@@ -65,6 +65,12 @@ if (mbox.name == 'orderThankyouPage') {
     expect(rules("for (var i = 0; i < 10; i++) { i--; } return i;")).toContain("open-ended-loop");
   });
 
+  it("reads the bound of a loop whose counter was declared earlier", () => {
+    expect(rules("var i; for (i = 0; i < 10; i++) {} return i;")).not.toContain("open-ended-loop");
+    expect(rules("var i; for (i = 0; i < 60; i++) {} return i;")).toContain("loop-iterations");
+    expect(rules("var i; for (i += 0; i < 10; i++) {} return i;")).toContain("open-ended-loop");
+  });
+
   it("warns on recursion", () => {
     expect(rules("function f(n) { return n ? f(n - 1) : 0; } return f(3);")).toContain("recursion");
   });
