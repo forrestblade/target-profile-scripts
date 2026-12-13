@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import { lint, LIMITS, RULES, type RuleId } from "../src/lint.js";
+
+/**
+ * One case per rule: a script that must trigger it and a close one that must
+ * not. The first test fails if a rule is added to RULES without a case here.
+ */
+const wrap = (body: string) => `try {\n${body}\n} catch (e) {\n  return;\n}`;
+
+const cases: Record<RuleId, { bad: string; good: string }> = {
+  "es5-syntax": { bad: "let x = 1; return x;", good: "var x = 1; return x;" },
+  "undefined-variable": {
+    bad: "return visits + 1;",
+    good: "var visits = user.get('visits') || 0; return typeof other === 'undefined' ? visits + 1 : 0;",
+  },
+  "forbidden-global": { bad: "return navigator.userAgent;", good: "return user.browser;" },
+  "regex-dot-star": { bad: "return /a|.*b/.test(page.url);", good: "return page.url.indexOf('b') >= 0;" },
+  "max-length": {
+    bad: wrap("return 1; // " + "x".repeat(LIMITS.maxLength)),
+    good: wrap("return 1; // " + "x".repeat(LIMITS.maxLength - 60)),
+  },
+  "loop-iterations": {
+    // Every pass of every loop counts: 10 outer + 10 x 5 inner = 60.
+    bad: "var s = 0; for (var i = 0; i < 10; i++) { for (var j = 0; j < 5; j++) { s++; } } return s;",
+    // 5 outer + 5 x 5 inner = 30.
+    good: "var s = 0; for (var i = 0; i < 5; i++) { for (var j = 0; j < 5; j++) { s++; } } return s;",
+  },
+  "open-ended-loop": {
+    bad: "var i = 0; do { i++; } while (i < 3); return i;",
+    good: "for (var i = 0; i < 3; i++) {} return i;",
+  },
+  "instruction-estimate": {
+    bad: "var s = 0; for (var i = 0; i < 20; i++) { s += parseInt('1', 10); } return s;",
+    good: "var s = 0; for (var i = 0; i < 5; i++) { s += parseInt('1', 10); } return s;",
+  },
+  regex: { bad: "return /^abc/.test(page.url);", good: "return page.url.indexOf('abc') === 0;" },
+  recursion: {
+    bad: "function f(n) { return n ? f(n - 1) : 0; } return f(3);",
+    good: "function f(n) { return n; } return f(3);",
+  },
+  "dependent-script": { bad: "return user.get('other') ? 1 : 0;", good: "return user.get('self') ? 1 : 0;" },
+  console: { bad: "console.log(1); return 1;", good: "return 1;" },
+  "no-return": { bad: "var x = 1;", good: "var x = 1; return x;" },
+  "no-try-catch": { bad: "return 1;", good: wrap("return 1;") },
+};
+
+const rules = (src: string) => lint(src, { name: "self", otherScriptNames: ["self", "other"] }).problems.map((p) => p.rule);
+
+describe("lint rules", () => {
+  it("has a case for every rule", () => {
+    const covered = Object.keys(cases).sort();
+    expect(covered).toEqual(Object.keys(RULES).sort());
+  });
+
+  it.each(Object.entries(cases))("%s fires on the bad case with its documented severity", (rule, { bad }) => {
+    const problem = lint(bad, { name: "self", otherScriptNames: ["self", "other"] }).problems.find((p) => p.rule === rule);
+    expect(problem, rules(bad).join(", ")).toBeDefined();
+    expect(problem?.severity).toBe(RULES[rule as RuleId].severity);
+  });
+
+  it.each(Object.entries(cases))("%s stays quiet on the good case", (rule, { good }) => {
+    expect(rules(good)).not.toContain(rule);
+  });
+
+  it("errors fail the script and warnings do not", () => {
+    expect(lint("return visits;").ok).toBe(false);
+    expect(lint(wrap("return /^a/.test(page.url);")).ok).toBe(true);
+  });
+});
+
+describe("undefined-variable", () => {
+  it("accepts declarations, parameters, catch bindings, Target objects and ES5 built-ins", () => {
+    const src = wrap(`var d = new Date(); function f(x) { return x; }
+var o = { key: 1 }; o.later = parseInt(mbox.param('n'), 10);
+return f(o.key) + Math.floor(d.getTime()) + JSON.stringify(crs.get('a.b')).length;`);
+    expect(rules(src)).not.toContain("undefined-variable");
+  });
+
+  it("flags implicit globals and reports each name once", () => {
+    const r = lint("total = 1; total = total + 1; return total;");
+    expect(r.problems.filter((p) => p.rule === "undefined-variable")).toHaveLength(1);
+    expect(r.problems[0]).toMatchObject({ line: 1, column: 1 });
+  });
+
+  it("checks computed member keys but not property names or labels", () => {
+    expect(rules("var o = {}; return o[key];")).toContain("undefined-variable");
+    expect(rules("var o = {}; return o.key;")).not.toContain("undefined-variable");
+    expect(rules("outer: for (var i = 0; i < 2; i++) { break outer; } return i;")).not.toContain("undefined-variable");
+  });
+});
+
+describe("loop budget", () => {
+  it("adds sequential loops and multiplies nested ones", () => {
+    expect(rules("for (var i = 0; i < 30; i++) {} for (var j = 0; j < 30; j++) {} return 1;")).toContain("loop-iterations");
+    expect(rules("for (var i = 0; i < 25; i++) {} for (var j = 0; j < 25; j++) {} return 1;")).not.toContain("loop-iterations");
+  });
+
+  it("counts loop bodies once per iteration in the instruction estimate", () => {
+    const once = lint("var s = parseInt('1', 10); return s;").stats.estimatedInstructions;
+    const tenTimes = lint("var s = 0; for (var i = 0; i < 10; i++) { s += parseInt('1', 10); } return s;").stats.estimatedInstructions;
+    expect(tenTimes).toBeGreaterThan(once * 10);
+  });
+});
