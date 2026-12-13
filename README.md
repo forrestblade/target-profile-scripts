@@ -276,6 +276,8 @@ lint(purchaseCount.source).ok;      // true
 
 CI runs all of these on Node 22, 24 and 26.
 
+`test/*.property.test.ts` are property tests with [fast-check](https://fast-check.dev): random valid ES5 scripts (`test/arbitraries.ts`) must not crash the linter or the runner, every limit switches on exactly one past its value, a literal-bound loop is counted as many times as it really runs, and running a script twice on copies of one profile gives the same result. A failure prints the counterexample and a seed; `fc.assert(..., { seed, path })` replays it.
+
 ## Notes
 
 Local execution uses V8 with a wall-clock timeout, not Rhino's instruction counter. Run trusted scripts only; Node's `vm` is not a security sandbox.
