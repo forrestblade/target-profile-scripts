@@ -152,6 +152,16 @@ describe("runScript on thrown values with traps", () => {
     expect(run(`Promise.reject(${proxy}); return 1;`).error?.message).toBe('script "trap" left a promise rejected that nothing handled: [object Object]');
   });
 
+  it("does not let Node read a stack getter or a get trap of a thrown value outside the budget", () => {
+    // Node's vm reads `stack` of an exception that leaves runInContext, after the time limit.
+    expect(run("throw { get stack() { for (;;) {} } };").error?.message).toBe("[object Object]");
+    expect(run("var e = new Error('s'); Object.defineProperty(e, 'stack', { get: function () { for (;;) {} } }); throw e;").error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(run("throw new Proxy({}, { get: function () { for (;;) {} } });").error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(run("return { toJSON: function () { throw new Proxy({}, { get: function () { for (;;) {} } }); } };").error?.message).toBe(
+      "returned value cannot be stored: Script threw a value that cannot be read as text",
+    );
+  });
+
   it("does not read a code getter on a thrown value, an error of the script or one thrown by toJSON", () => {
     expect(run("throw { get code() { for (;;) {} } };").error?.message).toBe("[object Object]");
     expect(run("var e = new Error('x'); Object.defineProperty(e, 'code', { get: function () { for (;;) {} } }); throw e;").error?.message).toBe("x");

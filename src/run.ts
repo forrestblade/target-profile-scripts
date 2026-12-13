@@ -389,14 +389,25 @@ function isTimeout(e: unknown): boolean {
   return code !== undefined && "value" in code && code.value === TIMEOUT;
 }
 
-/** Runs code in the script's context with what is left of the budget. */
+/**
+ * Runs an expression in the script's context with what is left of the budget. What it
+ * throws is caught in the context and handed back as a value: when a throw leaves
+ * runInContext, Node reads the thrown value's `stack` after the time limit is over, so
+ * a `stack` getter or Proxy trap that never returns would hang the runner. Only a
+ * time-out still leaves runInContext as an exception. The wrapper stays on the code's
+ * first line, so line numbers in a script's stack do not move.
+ */
 function inContext(code: string, context: vm.Context, clock: Budget, filename?: string): unknown {
+  let out: unknown[];
   try {
-    return vm.runInContext(code, context, { filename, timeout: clock.left() });
+    out = vm.runInContext(`(function () { try { return [false, ${code}]; } catch (e) { return [true, e]; } })()`, context, { filename, timeout: clock.left() });
   } catch (e) {
     if (isTimeout(e)) throw clock.timedOut();
     throw e;
   }
+  // Index reads of an array literal of the context: own data properties, no script code runs.
+  if (out[0] === true) throw out[1];
+  return out[1];
 }
 
 /**
