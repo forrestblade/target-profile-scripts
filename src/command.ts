@@ -140,6 +140,8 @@ function cmdLint(files: string[], io: Output): number {
   return failed ? 1 : 0;
 }
 
+const MAX_TIMEOUT_MS = 4_294_967_295;
+
 function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string, timeout?: string): number {
   if (files.length === 0 || !requestsFile) {
     io.err(USAGE);
@@ -149,9 +151,10 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
   if (profileLifetimeDays !== undefined && !(profileLifetimeDays > 0)) {
     throw new InputError(`--lifetime needs a number of days above 0, got ${lifetime}`);
   }
-  const timeoutMs = timeout === undefined ? undefined : Number(timeout);
-  if (timeoutMs !== undefined && !(timeoutMs >= 1 && Number.isFinite(timeoutMs))) {
-    throw new InputError(`--timeout needs a number of milliseconds of at least 1, got ${timeout}`);
+  // Whole milliseconds up to Node's limit for a vm time-out (2^32 - 1, about 50 days).
+  const timeoutMs = timeout === undefined ? undefined : /^[0-9]+$/.test(timeout) ? Number(timeout) : NaN;
+  if (timeoutMs !== undefined && !(timeoutMs >= 1 && timeoutMs <= MAX_TIMEOUT_MS)) {
+    throw new InputError(`--timeout needs a whole number of milliseconds from 1 to ${MAX_TIMEOUT_MS}, got ${timeout}`);
   }
   const scripts = readScripts(files);
   const requests = readRequests(requestsFile);

@@ -190,11 +190,12 @@ describe("main", () => {
     });
 
     it("checks --timeout and gives each script that budget", () => {
-      for (const bad of ["0", "-3", "soon", "Infinity"]) {
+      for (const bad of ["0", "-3", "soon", "Infinity", "1e10", "4294967296", "1.5", "0x10", " 7", ""]) {
         const r = tps("run", visitCount, "--requests", requests, `--timeout=${bad}`);
-        expect(r.code).toBe(2);
-        expect(r.stderr).toBe(`tps: --timeout needs a number of milliseconds of at least 1, got ${bad}`);
+        expect(r.code, bad).toBe(2);
+        expect(r.stderr).toBe(`tps: --timeout needs a whole number of milliseconds from 1 to 4294967295, got ${bad}`);
       }
+      expect(tps("run", visitCount, "--requests", requests, "--timeout", "4294967295").code).toBe(0);
       const loop = file("loop.js", "for (;;) {}\n");
       const r = tps("run", loop, "--requests", requests, "--timeout", "7");
       expect(r.code).toBe(1);
