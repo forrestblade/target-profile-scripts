@@ -5,6 +5,7 @@ import { lint, LIMITS } from "../../src/lint.js";
 import { loadScript } from "../../src/load.js";
 import { runScript } from "../../src/run.js";
 import { createVisitorState } from "../../src/user.js";
+import { roomy } from "../helpers.js";
 
 const dir = fileURLToPath(new URL("../../scripts/", import.meta.url));
 const files = readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
@@ -26,7 +27,7 @@ describe("every shipped script", () => {
   });
 
   it.each(scripts.map((s) => [s.name, s] as const))("%s survives an empty request without throwing", (_, s) => {
-    const r = runScript(s, {}, createVisitorState());
+    const r = runScript(s, {}, createVisitorState(), roomy);
     expect(r.error).toBeUndefined();
   });
 });

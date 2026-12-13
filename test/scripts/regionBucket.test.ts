@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Journey } from "../../src/simulate.js";
-import { script } from "../helpers.js";
+import { roomy, script } from "../helpers.js";
 
 const region = script("regionBucket");
 const geo = (country: string, state = "") =>
-  new Journey().hit("home", { profile: { geolocation: { country, state } } }).run([region]).state.attributes.regionBucket;
+  new Journey().hit("home", { profile: { geolocation: { country, state } } }).run([region], roomy).state.attributes.regionBucket;
 
 describe("regionBucket", () => {
   it("maps US states to Census regions using Target's lowercase geo names", () => {

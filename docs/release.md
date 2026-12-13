@@ -60,7 +60,7 @@ For a later release: move the lines under `## [Unreleased]` into a new `## [x.y.
 
 `pack-check.mjs` prints `target-profile-scripts@0.1.0: 41 files, 16 scripts, ...` and fails on anything outside `dist/`, `scripts/`, README, LICENSE and package.json. The last command lists those files; no `test/`, `examples/`, `src/`, `docs/`, `coverage/` or dotfiles should appear.
 
-Scripts run with a 100 ms wall-clock limit, so on a heavily loaded machine (load average around 20) a test that runs many scripts can time out. The one test that did (trafficBucket's spread over 800 visitors) now gives its scripts 5 s. If a test fails only under load, rerun `npm test` before suspecting the code.
+Scripts run with a 100 ms wall-clock limit by default, which a heavily loaded machine (load average around 20) can spend before a script finishes. Tests about what a script does give it 5 s instead (`roomy` in `test/helpers.ts`, and `--timeout` for the command line); only the tests about timing use short budgets. If a test fails only under load, rerun `npm test` before suspecting the code.
 
 ### 4. Push main and wait for CI
 

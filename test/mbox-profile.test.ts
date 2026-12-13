@@ -3,6 +3,7 @@ import { createMbox } from "../src/mbox.js";
 import { createProfile } from "../src/profile.js";
 import { runScript } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
+import { roomy } from "./helpers.js";
 
 describe("createMbox", () => {
   it("exposes name and params", () => {
@@ -50,7 +51,7 @@ describe("documented extras", () => {
   it("reads customer attributes with crs.get and returns null when missing", () => {
     const src = "return crs.get('CRM Data.tier') || 'none';";
     const state = createVisitorState();
-    expect(runScript({ name: "t", source: src }, { crs: { "CRM Data.tier": "gold" } }, state).value).toBe("gold");
-    expect(runScript({ name: "t", source: src }, {}, state).value).toBe("none");
+    expect(runScript({ name: "t", source: src }, { crs: { "CRM Data.tier": "gold" } }, state, roomy).value).toBe("gold");
+    expect(runScript({ name: "t", source: src }, {}, state, roomy).value).toBe("none");
   });
 });

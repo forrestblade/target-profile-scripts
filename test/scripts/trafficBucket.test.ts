@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { Journey } from "../../src/simulate.js";
-import { script } from "../helpers.js";
+import { roomy, script } from "../helpers.js";
 
 const bucket = script("trafficBucket");
 
 describe("trafficBucket", () => {
   it("picks a bucket once and keeps it across requests and sessions", () => {
-    const sim = new Journey().hit("home").hit("pdp").days(5).session().hit("home").run([bucket]);
+    const sim = new Journey().hit("home").hit("pdp").days(5).session().hit("home").run([bucket], roomy);
     expect(sim.errors).toEqual([]);
     const values = sim.steps.map((s) => s.attributes.trafficBucket);
     expect(new Set(values).size).toBe(1);
@@ -33,10 +33,10 @@ describe("trafficBucket", () => {
 
   it("replaces a stored value that is not a whole number 0-99", () => {
     for (const bad of [100, -1, 12.5, "12", null]) {
-      const value = new Journey().hit("home").run([bucket], { initialAttributes: { trafficBucket: bad } }).state.attributes.trafficBucket;
+      const value = new Journey().hit("home").run([bucket], { ...roomy, initialAttributes: { trafficBucket: bad } }).state.attributes.trafficBucket;
       expect(value).not.toBe(bad);
       expect(Number.isInteger(value)).toBe(true);
     }
-    expect(new Journey().hit("home").run([bucket], { initialAttributes: { trafficBucket: 42 } }).state.attributes.trafficBucket).toBe(42);
+    expect(new Journey().hit("home").run([bucket], { ...roomy, initialAttributes: { trafficBucket: 42 } }).state.attributes.trafficBucket).toBe(42);
   });
 });

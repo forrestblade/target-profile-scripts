@@ -17,16 +17,16 @@ if (mbox.name == 'orderThankyouPage') {
 describe("runScript", () => {
   it("stores the return value as user.<name> and leaves it alone when the script returns nothing", () => {
     const state = createVisitorState();
-    const r1 = runScript(docsFrequency, { mbox: { name: "orderThankyouPage" } }, state);
+    const r1 = runScript(docsFrequency, { mbox: { name: "orderThankyouPage" } }, state, roomy);
     expect(r1.error).toBeUndefined();
     expect(r1.value).toBe(1);
     expect(state.attributes.frequency).toBe(1);
 
-    const r2 = runScript(docsFrequency, { mbox: { name: "homepage" } }, state);
+    const r2 = runScript(docsFrequency, { mbox: { name: "homepage" } }, state, roomy);
     expect(r2.value).toBeUndefined();
     expect(state.attributes.frequency).toBe(1);
 
-    runScript(docsFrequency, { mbox: { name: "orderThankyouPage" } }, state);
+    runScript(docsFrequency, { mbox: { name: "orderThankyouPage" } }, state, roomy);
     expect(state.attributes.frequency).toBe(2);
   });
 
@@ -47,6 +47,7 @@ describe("runScript", () => {
         user: { isNewSession: true },
       },
       createVisitorState(),
+      roomy,
     );
     expect(r.value).toBe("www.example.com|mail|google.com|mx|gold|TX|true");
   });
@@ -55,14 +56,14 @@ describe("runScript", () => {
     const state = createVisitorState();
     const tier = { name: "tier", source: "return profile.get('tier');" };
 
-    expect(runScript(tier, { profile: { params: { tier: "silver" } } }, state).value).toBe("silver");
-    expect(runScript(tier, {}, state).value).toBe("silver");
-    expect(runScript(tier, { mbox: { params: { "profile.tier": "gold" } } }, state).value).toBe("gold");
-    expect(runScript(tier, {}, state).value).toBe("gold");
+    expect(runScript(tier, { profile: { params: { tier: "silver" } } }, state, roomy).value).toBe("silver");
+    expect(runScript(tier, {}, state, roomy).value).toBe("silver");
+    expect(runScript(tier, { mbox: { params: { "profile.tier": "gold" } } }, state, roomy).value).toBe("gold");
+    expect(runScript(tier, {}, state, roomy).value).toBe("gold");
   });
 
   it("landing defaults to page when not given", () => {
-    const r = runScript({ name: "l", source: "return landing.url;" }, { page: "https://a.com/x" }, createVisitorState());
+    const r = runScript({ name: "l", source: "return landing.url;" }, { page: "https://a.com/x" }, createVisitorState(), roomy);
     expect(r.value).toBe("https://a.com/x");
   });
 
@@ -71,6 +72,7 @@ describe("runScript", () => {
       { name: "clock", source: "return [new Date().getTime(), Date.now(), new Date(0).getTime()].join(',');" },
       { now: 1_700_000_000_000 },
       createVisitorState(),
+      roomy,
     );
     expect(r.value).toBe("1700000000000,1700000000000,0");
   });
@@ -121,7 +123,7 @@ describe("runScript", () => {
     const hang = runScript({ name: "p", source: "Promise.resolve().then(function () { for (;;) {} }); return 1;" }, {}, state, { timeoutMs: 300 });
     expect(hang.error?.message).toMatch(/timed out/i);
     expect(state.attributes.p).toBeUndefined();
-    runScript({ name: "p", source: "Promise.resolve().then(function () { user.setLocal('late', 'ran'); }); return 1;" }, {}, state);
+    runScript({ name: "p", source: "Promise.resolve().then(function () { user.setLocal('late', 'ran'); }); return 1;" }, {}, state, roomy);
     expect(state.locals.p.late).toBe("ran");
   });
 
@@ -130,6 +132,7 @@ describe("runScript", () => {
       { name: "globals", source: "return [typeof fetch, typeof require, typeof process, typeof setTimeout, typeof window, typeof console].join(',');" },
       {},
       createVisitorState(),
+      roomy,
     );
     expect(r.value).toBe("undefined,undefined,undefined,undefined,undefined,object");
   });

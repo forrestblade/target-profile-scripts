@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Journey } from "../../src/simulate.js";
-import { script } from "../helpers.js";
+import { roomy, script } from "../helpers.js";
 
 const segment = script("engagementSegment");
 
@@ -12,7 +12,7 @@ describe("engagementSegment", () => {
       .days(20).session().hit("home").hit("cart")
       .days(45).session().hit("home")
       .days(1).session().hit("home")
-      .run([segment]);
+      .run([segment], roomy);
     expect(sim.errors).toEqual([]);
     expect(sim.steps.map((s) => s.attributes.engagementSegment)).toEqual([
       "new", "new", "active", "returning", "returning", "reactivated", "active",
@@ -24,7 +24,7 @@ describe("engagementSegment", () => {
       .hit("home")
       .days(10).session().hit("home")
       .days(20).session().hit("home")
-      .run([segment], { profileLifetimeDays: 14 });
+      .run([segment], { ...roomy, profileLifetimeDays: 14 });
     expect(sim.steps.map((s) => s.attributes.engagementSegment)).toEqual(["new", "returning", "new"]);
   });
 });

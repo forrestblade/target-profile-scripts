@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/command.js";
+import { roomy } from "./helpers.js";
 
 // Every ```console block in the README is a transcript: `$ tps ...` lines are run
 // through the command line from the repo root, and the lines up to the next `$`
@@ -68,6 +69,8 @@ describe("README transcripts", () => {
           }
           const [bin, ...args] = step.command.split(/\s+/);
           expect(bin, step.command).toBe("tps");
+          // The transcripts show the default budget; a busy machine needs more room (see test/helpers.ts).
+          if (args[0] === "run" && !args.includes("--timeout")) args.push("--timeout", String(roomy.timeoutMs));
           const printed: string[] = [];
           const sink = (text: string) => printed.push(...text.split("\n"));
           lastCode = main(args.flatMap(expand), { out: sink, err: sink });

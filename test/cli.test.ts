@@ -4,13 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { roomy } from "./helpers.js";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
-const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
-  cwd,
-  encoding: "utf8",
-  timeout: 10_000,
-});
+// `run` gets a roomy --timeout unless the test sets one (see test/helpers.ts).
+const cli = (...args: string[]) =>
+  spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args, ...(args[0] === "run" && !args.includes("--timeout") ? ["--timeout", String(roomy.timeoutMs)] : [])], {
+    cwd,
+    encoding: "utf8",
+    timeout: 20_000,
+  });
 
 const scriptFiles = () =>
   readdirSync(new URL("../scripts/", import.meta.url))
@@ -127,7 +130,7 @@ describe("CLI", () => {
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     const late = join(tmp, "late.js");
     writeFileSync(late, "Promise.reject(new Error('late'));\n(async function () { throw { get message() { for (;;) {} } }; })();\nreturn 1;\n");
-    const result = cli("run", late, "--requests", "examples/requests.json");
+    const result = cli("run", late, "--requests", "examples/requests.json", "--timeout", "100");
     expect(result.status).toBe(1);
     expect(result.stdout.split("\n")).toContain('   late -> ERROR script "late" left 2 promises rejected that nothing handled; the first: late');
     expect(result.stderr).toBe("");

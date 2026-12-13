@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Journey, simulate } from "../src/simulate.js";
+import { roomy } from "./helpers.js";
 
 const recency = {
   name: "recency",
@@ -26,7 +27,7 @@ describe("simulate", () => {
       { mbox: { name: "homepage" }, now: t0 },
       { mbox: { name: "orderThankyouPage" }, now: t0 },
       { mbox: { name: "homepage" }, now: t0 + 2 * 86_400_000 },
-    ]);
+    ], roomy);
     expect(sim.errors).toEqual([]);
     expect(sim.steps[0].attributes).toEqual({});
     expect(sim.steps[1].attributes).toEqual({ recency: 0, frequency: 1 });
@@ -37,7 +38,7 @@ describe("simulate", () => {
     const sim = simulate([{ name: "boom", source: "if (mbox.name == 'b') throw new Error('x'); return 1;" }], [
       { mbox: { name: "a" } },
       { mbox: { name: "b" } },
-    ]);
+    ], roomy);
     expect(sim.errors).toHaveLength(1);
     expect(sim.errors[0].step).toBe(1);
     expect(sim.state.attributes.boom).toBe(1);
@@ -65,7 +66,7 @@ describe("Journey", () => {
   });
 
   it("runs scripts over the journey", () => {
-    const sim = new Journey().hit("orderThankyouPage").days(3).hit("homepage").run([recency]);
+    const sim = new Journey().hit("orderThankyouPage").days(3).hit("homepage").run([recency], roomy);
     expect(sim.state.attributes.recency).toBe(3);
   });
 });
@@ -75,19 +76,19 @@ describe("profileLifetimeDays", () => {
   const journey = () => new Journey().hit("a").days(10).session().hit("b").days(20).session().hit("c");
 
   it("never expires the profile when unset", () => {
-    expect(journey().run([counter]).state.attributes.hits).toBe(3);
+    expect(journey().run([counter], roomy).state.attributes.hits).toBe(3);
   });
 
   it("starts a new profile after a gap longer than the lifetime, as Target does", () => {
-    const sim = journey().run([counter], { profileLifetimeDays: 14 });
+    const sim = journey().run([counter], { ...roomy, profileLifetimeDays: 14 });
     expect(sim.steps.map((s) => s.attributes.hits)).toEqual([1, 2, 1]);
-    expect(journey().run([counter], { profileLifetimeDays: 90 }).state.attributes.hits).toBe(3);
+    expect(journey().run([counter], { ...roomy, profileLifetimeDays: 90 }).state.attributes.hits).toBe(3);
   });
 
   it("clears locals and profile parameters too", () => {
     const local = { name: "seen", source: "var v = user.getLocal('v'); user.setLocal('v', 1); return v ? 'again' : 'first';" };
     const sim = new Journey().hit("a", { params: { "profile.tier": "gold" } }).days(15).session().hit("b")
-      .run([local], { profileLifetimeDays: 14 });
+      .run([local], { ...roomy, profileLifetimeDays: 14 });
     expect(sim.state.attributes.seen).toBe("first");
     expect(sim.state.profileParams).toEqual({});
   });

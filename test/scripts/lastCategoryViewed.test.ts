@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Journey } from "../../src/simulate.js";
-import { script } from "../helpers.js";
+import { roomy, script } from "../helpers.js";
 
 const lastCategory = script("lastCategoryViewed");
 
@@ -12,7 +12,7 @@ describe("lastCategoryViewed", () => {
       .hit("pdp", { params: { category: "running shoes" } })
       .hit("cart")
       .hit("category", { params: { category: "Jackets" } })
-      .run([lastCategory]);
+      .run([lastCategory], roomy);
     expect(sim.errors).toEqual([]);
     expect(sim.steps.map((s) => s.attributes.lastCategoryViewed)).toEqual([
       undefined, "running shoes", "running shoes", "running shoes", "jackets",
@@ -20,14 +20,14 @@ describe("lastCategoryViewed", () => {
   });
 
   it("falls back to a profile parameter", () => {
-    const sim = new Journey().hit("pdp", { profile: { params: { category: "Hats" } } }).run([lastCategory]);
+    const sim = new Journey().hit("pdp", { profile: { params: { category: "Hats" } } }).run([lastCategory], roomy);
     expect(sim.state.attributes.lastCategoryViewed).toBe("hats");
   });
 
   it("reads Adobe's user.categoryId first and keeps the first of a comma list", () => {
     const sim = new Journey()
       .hit("pdp", { params: { "user.categoryId": "Shoes,Nike,Running", category: "ignored" } })
-      .run([lastCategory]);
+      .run([lastCategory], roomy);
     expect(sim.state.attributes.lastCategoryViewed).toBe("shoes");
   });
 });
