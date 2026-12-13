@@ -161,6 +161,28 @@ describe("runScript on thrown values with traps", () => {
   });
 });
 
+describe("runScript on a script that tampers with what the runner uses to describe a throw", () => {
+  const run = (source: string) => runScript({ name: "tamper", source }, {}, createVisitorState(), { timeoutMs: 300 });
+
+  it("does not use the script's array iterator", () => {
+    // A hanging iterator hung the runner; a throwing one made runScript throw.
+    expect(run("Array.prototype[Symbol.iterator] = function () { for (;;) {} }; throw new Error('a');").error?.message).toBe("a");
+    expect(run("Array.prototype[Symbol.iterator] = function () { throw 2; }; throw new Error('b');").error?.message).toBe("b");
+  });
+
+  it("does not throw when the script took the name it used to put the value on the global", () => {
+    for (const writable of [false, true]) {
+      const define = `Object.defineProperty(globalThis, '__tpsThrown', { value: 0, writable: ${writable}, configurable: false });`;
+      expect(run(`${define} throw new Error('c');`).error?.message).toBe("c");
+    }
+  });
+
+  it("does not throw when a getter of the thrown value pins the value's slot on the global", () => {
+    const pin = "var k = Object.keys(globalThis).filter(function (n) { return n.indexOf('__tps_') === 0; }); Object.defineProperty(globalThis, k[0], { configurable: false }); return 'd';";
+    expect(run(`throw { get message() { ${pin} } };`).error?.message).toBe("d");
+  });
+});
+
 describe("runScript return values", () => {
   // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 300 ms.
   const run = (source: string, timeoutMs = 2_000) => {

@@ -456,7 +456,7 @@ const DESCRIBE_THROWN = `(function (e) {
   }
   if (message === undefined) message = text(function () { return String(e); });
   return [message, name, stack];
-})(__tpsThrown)`;
+})`;
 
 /**
  * Errors thrown by a script come from the sandbox's realm, so `instanceof Error`
@@ -465,16 +465,25 @@ const DESCRIBE_THROWN = `(function (e) {
  */
 function toError(e: unknown, context: vm.Context, clock: Budget): Error {
   if (ours(e)) return e;
-  let described: [string | undefined, string | undefined, string | undefined] = [undefined, undefined, undefined];
+  // A name the script cannot guess or have made read-only, as in storable.
+  const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
+  let described: unknown[] = [];
   try {
-    context.__tpsThrown = e;
-    described = inContext(DESCRIBE_THROWN, context, clock) as typeof described;
+    context[slot] = e;
+    described = inContext(`${DESCRIBE_THROWN}(${slot})`, context, clock) as unknown[];
   } catch {
     // The budget ran out before or while describing it; fall through to the generic message.
   } finally {
-    delete context.__tpsThrown;
+    try {
+      delete context[slot];
+    } catch {
+      // A getter of the thrown value can find the slot on the global and make it permanent.
+    }
   }
-  const [message, name, stack] = described;
+  // Index reads only: the array is the script context's, and destructuring would run its
+  // Array.prototype[Symbol.iterator], which the script can replace.
+  const text = (i: number) => (typeof described[i] === "string" ? (described[i] as string) : undefined);
+  const [message, name, stack] = [text(0), text(1), text(2)];
   const error = new Error(message ?? "Script threw a value that cannot be read as text");
   if (name !== undefined) error.name = name;
   if (stack !== undefined) error.stack = stack;
