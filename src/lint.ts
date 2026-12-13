@@ -134,6 +134,16 @@ function loc(n: Node, source: string): { line: number; column: number } {
   return { line, column };
 }
 
+/** The value of a number literal, signed (`-1` is a unary minus on 1 in the AST), or null. */
+function numberLiteral(n: Node | null): number | null {
+  if (n?.type === "Literal" && typeof n.value === "number") return n.value;
+  if (n?.type === "UnaryExpression" && (n.operator === "-" || n.operator === "+")) {
+    const value = numberLiteral(n.argument as Node);
+    return value === null ? null : n.operator === "-" ? -value : value;
+  }
+  return null;
+}
+
 function simpleLoopIterations(forNode: Node): number | null {
   const init = forNode.init as Node | null;
   const test = forNode.test as Node | null;
@@ -158,8 +168,9 @@ function simpleLoopIterations(forNode: Node): number | null {
   const updated = update.argument as Node;
   if (variable.type !== "Identifier" || left.type !== "Identifier" || updated.type !== "Identifier") return null;
   if (left.name !== variable.name || updated.name !== variable.name) return null;
-  if (start?.type !== "Literal" || end.type !== "Literal") return null;
-  if (typeof start.value !== "number" || typeof end.value !== "number") return null;
+  const from = numberLiteral(start);
+  const to = numberLiteral(end);
+  if (from === null || to === null) return null;
 
   let counterChanged = false;
   walk(forNode.body, (n) => {
@@ -169,10 +180,10 @@ function simpleLoopIterations(forNode: Node): number | null {
   if (counterChanged) return null;
 
   if (update.operator === "++" && (test.operator === "<" || test.operator === "<=")) {
-    return Math.max(0, test.operator === "<" ? Math.ceil(end.value - start.value) : Math.floor(end.value - start.value) + 1);
+    return Math.max(0, test.operator === "<" ? Math.ceil(to - from) : Math.floor(to - from) + 1);
   }
   if (update.operator === "--" && (test.operator === ">" || test.operator === ">=")) {
-    return Math.max(0, test.operator === ">" ? Math.ceil(start.value - end.value) : Math.floor(start.value - end.value) + 1);
+    return Math.max(0, test.operator === ">" ? Math.ceil(from - to) : Math.floor(from - to) + 1);
   }
   return null;
 }

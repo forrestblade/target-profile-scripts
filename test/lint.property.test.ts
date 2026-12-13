@@ -175,6 +175,17 @@ describe("loop iteration limit at the boundary", () => {
     );
   });
 
+  it("counts every loop that runs a finite number of times with matching test and update", () => {
+    const counting = loopHeader.filter((h) => (h.update.includes("++") ? h.test.startsWith("<") : h.test.startsWith(">")));
+    fc.assert(
+      fc.property(counting, (h) => {
+        const loop = header(h);
+        const source = `${h.declare ? "" : "var i; "}var n = 0; ${loop.replace("BODY", "n++;")} return n;`;
+        expect(rulesOf(lint(source))).not.toContain("open-ended-loop");
+      }),
+    );
+  });
+
   it("warns at 51 iterations and not at 50, for one loop or several in total", () => {
     fc.assert(
       fc.property(fc.array(fc.integer({ min: 0, max: 60 }), { minLength: 1, maxLength: 4 }), (counts) => {
