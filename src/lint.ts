@@ -112,6 +112,13 @@ const FORBIDDEN_GLOBALS = new Set([
 
 type Node = acorn.Node & Record<string, unknown>;
 
+/** `x.constructor` or `x["constructor"]`. */
+function isConstructorAccess(n: Node): boolean {
+  if (n.type !== "MemberExpression") return false;
+  const prop = n.property as Node;
+  return n.computed ? prop.type === "Literal" && prop.value === "constructor" : prop.type === "Identifier" && prop.name === "constructor";
+}
+
 function walk(node: unknown, visit: (n: Node, parent: Node | null) => void, parent: Node | null = null): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
@@ -367,6 +374,14 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
               }
             }
           }
+        }
+        break;
+      }
+      case "MemberExpression": {
+        // x.constructor.constructor is Function, reached without naming it: dynamic code,
+        // and on a runner that hands scripts its own objects, the way out to the host.
+        if (isConstructorAccess(n) && isConstructorAccess(n.object as Node)) {
+          push({ rule: "forbidden-global", severity: "error", message: "constructor.constructor reaches Function without naming it; this lint policy disallows dynamic code.", ...loc(n, source) });
         }
         break;
       }

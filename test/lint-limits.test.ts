@@ -41,8 +41,9 @@ describe("documented lint limits", () => {
     expect(rules("return user.get('b');")).not.toContain("dependent-script");
   });
 
-  it("finds forbidden globals by name only, not reached through properties", () => {
+  it("finds forbidden globals by name, and Function through constructor.constructor only when both names are written out", () => {
     expect(errors("return eval('1');")).toEqual(["forbidden-global"]);
-    expect(errors("return [].constructor.constructor('return 1')();")).toEqual([]);
+    expect(errors("return [].constructor.constructor('return 1')();")).toEqual(["forbidden-global"]);
+    expect(errors("var c = 'constructor'; return [][c][c]('return 1')();")).toEqual([]);
   });
 });

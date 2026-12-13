@@ -25,6 +25,9 @@ if (mbox.name == 'orderThankyouPage') {
     expect(rules("return fetch('/x');")).toContain("forbidden-global");
     expect(rules("var w = window.location; return w;")).toContain("forbidden-global");
     expect(rules("return document.cookie;")).toContain("forbidden-global");
+    expect(rules("return mbox.constructor.constructor('return process')();")).toContain("forbidden-global");
+    expect(rules("return mbox['constructor']['constructor']('return 1')();")).toContain("forbidden-global");
+    expect(rules("return user.get('x').constructor === Array;")).not.toContain("forbidden-global");
   });
 
   it("does not confuse property names with globals", () => {
