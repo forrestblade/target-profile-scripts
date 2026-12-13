@@ -4,6 +4,33 @@
 
 A local test harness and 16 reusable Adobe Target profile scripts. Run scripts against sample requests, replay visitor sessions, and lint before adding them to Target.
 
+## Install
+
+Requires Node 22.12+, 24 or 26.
+
+    npm install --save-dev target-profile-scripts
+
+The package ships the compiled library, the `tps` command and the `scripts/` folder, so `node_modules/target-profile-scripts/scripts/*.js` can be linted, replayed or copied into Target. Inside the project, `npx tps` runs this package's command. Outside a project, `npx tps` would fetch an unrelated npm package that is also called `tps`; use `npx --package target-profile-scripts tps` there.
+
+From a clone:
+
+    git clone https://github.com/forrestblade/target-profile-scripts.git
+    cd target-profile-scripts
+    npm ci
+    npm run build
+
+and use `node dist/cli.js` where this README says `tps`.
+
+## Quick start
+
+In a project with the package installed, lint a shipped script, then replay two sessions through it:
+
+    npx tps lint node_modules/target-profile-scripts/scripts/visitCount.js
+    echo '[{"mbox":{"name":"home"}},{"mbox":{"name":"home"},"user":{"isNewSession":true}}]' > visits.json
+    npx tps run node_modules/target-profile-scripts/scripts/visitCount.js --requests visits.json --json
+
+The first prints `ok   visitCount  413 chars, ~344 instructions, 0 errors, 0 warnings`, the second `{ "visitCount": 2 }`. `.github/scripts/pack-smoke.sh` runs these three lines against the packed tarball in CI.
+
 ## What's here
 
 - `src/` models `page`, `landing`, `referrer`, `mbox`, `profile`, `user` and `crs` (customer attributes) from Adobe's [profile script reference](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters) and [variable glossary](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/variables-profiles-parameters-methods). Visitor attributes, profile parameters and per-script locals persist across requests.
@@ -38,6 +65,147 @@ Every active script runs on every mbox call, and Adobe recommends fewer than 5,0
 
 Target drops a visitor's profile after 14 days without a visit unless Adobe extends the lifetime (up to 90 days). Scripts that look at long gaps (`engagementSegment`, `daysSincePreviousVisit`, `daysSinceLastPurchase`) only see gaps shorter than the lifetime; replay with `--lifetime 14` to see what a default account does.
 
+## Command line
+
+    tps lint <script.js>...                     check scripts against Target's limits
+    tps run <script.js>... --requests <file>    replay requests through the scripts
+    tps --help | --version
+
+The examples below run from a clone (`examples/` is in the repo, not in the package). Each one is a transcript that `test/readme.test.ts` runs and compares, so the output shown is what the command prints.
+
+### tps lint
+
+Checks each script against Target's limits (see [Lint rules](#lint-rules)) and prints its size, instruction estimate and problems. With more than one script it adds a line for all of them together, since every active script runs on every mbox call.
+
+```console
+$ tps lint scripts/visitCount.js scripts/purchaseCount.js
+ok   visitCount  413 chars, ~344 instructions, 0 errors, 0 warnings
+ok   purchaseCount  603 chars, ~763 instructions, 0 errors, 0 warnings
+all 2 scripts  ~1107 instructions per mbox call
+```
+
+`examples/flawed.js` has three mistakes. Errors make `lint` exit 1; warnings and info do not.
+
+```console
+$ tps lint examples/flawed.js
+FAIL flawed  258 chars, ~1633 instructions, 2 errors, 1 warnings
+  warning loop-iterations      for loop has 100 iterations; Adobe recommends at most 50.  (3:1)
+  error   regex-dot-star       Regex /.*sale/ starts an alternative with .*; Adobe says this can interrupt the script on long input.  (6:5)
+  error   undefined-variable   windw is never declared and is not a Target object or ES5 built-in; Target disables scripts that reference an undefined variable.  (7:17)
+  info    no-try-catch         No try/catch. Adobe suggests wrapping the script so a bad input fails gracefully instead of disabling the script.
+$ echo $?
+1
+```
+
+`tps lint scripts/*.js` passes all 16 scripts but warns that together they estimate about 12,900 instructions per mbox call, over Adobe's 5,000 (a static estimate that counts every branch, so it is high). Pick the scripts you need rather than adding the whole folder.
+
+### tps run
+
+Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
+
+```console
+$ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests examples/requests.json
+#1 home  https://shop.example.com/?utm_campaign=spring
+   purchaseCount -> 0
+   lifetimeOrderValue -> 0
+#2 orderConfirmPage
+   purchaseCount -> 1
+   lifetimeOrderValue -> 19.99
+#3 orderConfirmPage
+   purchaseCount -> 1
+   lifetimeOrderValue -> 19.99
+#4 orderConfirmPage
+   purchaseCount -> 2
+   lifetimeOrderValue -> 24.99
+final user.*: {"purchaseCount":2,"lifetimeOrderValue":24.99}
+```
+
+`--json` prints only the final `user.*` attributes:
+
+```console
+$ tps run scripts/purchaseCount.js --requests examples/requests.json --json
+{
+  "purchaseCount": 2
+}
+```
+
+`--table` prints `user.*` after every request, one column per script. `examples/journey.json` is one visitor over three sessions and 45 days: a phone visit from a spring campaign with an order, a signed-in desktop visit with a second order and a reload, and a win-back visit 40 days later.
+
+```console
+$ tps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegment.js scripts/firstTouchCampaign.js --requests examples/journey.json --table
+#  mbox              visitCount  purchaseCount  engagementSegment  firstTouchCampaign
+-  ----------------  ----------  -------------  -----------------  ------------------
+1  home              1           0              new                spring
+2  category          1           0              new                spring
+3  orderConfirmPage  1           1              new                spring
+4  account           2           1              active             spring
+5  category          2           1              active             spring
+6  orderConfirmPage  2           2              active             spring
+7  orderConfirmPage  2           2              active             spring
+8  home              3           2              reactivated        spring
+9  category          3           2              reactivated        spring
+```
+
+Without `--lifetime` the profile never expires. `--lifetime <days>` drops it after that many idle days, as Target does (14 by default, up to 90 on request to Adobe). With Target's default, the visitor who comes back after 40 days is a new visitor:
+
+```console
+$ tps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegment.js scripts/firstTouchCampaign.js --requests examples/journey.json --table --lifetime 14
+#  mbox              visitCount  purchaseCount  engagementSegment  firstTouchCampaign
+-  ----------------  ----------  -------------  -----------------  ------------------
+1  home              1           0              new                spring
+2  category          1           0              new                spring
+3  orderConfirmPage  1           1              new                spring
+4  account           2           1              active             spring
+5  category          2           1              active             spring
+6  orderConfirmPage  2           2              active             spring
+7  orderConfirmPage  2           2              active             spring
+8  home              1           0              new                winback
+9  category          1           0              new                winback
+```
+
+Run every script through the journey with `tps run scripts/*.js --requests examples/journey.json --table`. `run` exits 1 if any script threw on any request.
+
+### Help, version and bad input
+
+```console
+$ tps --help
+tps: Adobe Target profile scripts, locally
+
+  tps lint <script.js>...                 check scripts against Target's limits (exit 1 on errors)
+  tps run <script.js>... --requests f.json  replay a JSON array of requests through the scripts
+  tps --help | --version
+
+Options for run:
+  --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
+  --json              print the final user.* attributes as JSON only
+  --table             print user.* after every request as a table, one column per script
+  --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
+$ tps --version
+0.1.0
+```
+
+A missing file, a requests file that is not a JSON array, a bad `--lifetime`, an unknown option or command prints one line (plus the usage for the last two) and exits 2:
+
+```console
+$ tps run scripts/visitCount.js --requests package.json
+tps: package.json must hold a JSON array of requests
+$ echo $?
+2
+```
+
+### Request format
+
+`--requests` takes a JSON array. Each element is one location (mbox) request:
+
+| Field | Meaning |
+|---|---|
+| `mbox` | `{ "name": "...", "params": { ... } }`. Params starting with `profile.` persist as profile parameters. |
+| `page`, `landing`, `referrer` | URLs. `landing` defaults to `page`. |
+| `profile` | `{ "params", "geolocation", "mobile", "browserTime", ... }` |
+| `user` | `{ "isNewSession", "isFirstSession", "daysSinceLastVisit", "browser", ... }` |
+| `crs` | Customer attributes for `crs.get(...)`, keyed `"<Datasource Name>.<Attribute name>"`. |
+| `now` | Fixed clock for `new Date()` in the script, milliseconds since the epoch. |
+
 ## Lint rules
 
 Each rule comes from Adobe's [profile script guidance](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters); `RULES` in `src/lint.ts` lists them with the reason. Errors fail `tps lint`; warnings and info do not.
@@ -63,57 +231,18 @@ Each rule comes from Adobe's [profile script guidance](https://experienceleague.
 
 The instruction count is an estimate: Adobe says it cannot be worked out by reading the code, and input size changes it.
 
-## Install
+### What lint does not catch
 
-Requires Node 22.12+, 24 or 26.
+Lint reads the source; it does not run it, and it does not know your data. A script with no lint errors can still be disabled or return the wrong thing in Target. `test/lint-limits.test.ts` holds one passing example of each of these, so the list stays true:
 
-Not on npm yet. Until it is, clone and build:
-
-    git clone https://github.com/forrestblade/target-profile-scripts.git
-    cd target-profile-scripts
-    npm ci
-    npm run build
-
-Once published, it will be:
-
-    npm install --save-dev target-profile-scripts
-    npx tps --help
-
-The package ships the compiled library, the `tps` command and the `scripts/` folder, so `node_modules/target-profile-scripts/scripts/*.js` can be linted, replayed or copied into Target.
-
-## Command line
-
-    tps lint <script.js>...                     check scripts against Target's limits
-    tps run <script.js>... --requests <file>    replay requests through the scripts
-    tps --help | --version
-
-`lint` exits 1 if any script has an error. `run` prints each request and what each script returned; `--json` prints only the final `user.*` attributes, and `--table` prints `user.*` after every request, one column per script. `--lifetime <days>` drops the visitor's profile after that many idle days, as Target does (14 by default, up to 90 on request to Adobe); without it, the profile never expires. Both commands exit 2 on bad input (missing file, requests that are not a JSON array).
-
-From a clone, use `node dist/cli.js` in place of `tps`:
-
-    node dist/cli.js lint scripts/*.js
-    node dist/cli.js run scripts/purchaseCount.js --requests examples/requests.json --json
-
-`examples/requests.json` holds two orders and a confirmation-page reload; it returns `{"purchaseCount": 2}`.
-
-`examples/journey.json` is one visitor over three sessions and 45 days: a phone visit from a spring campaign with an order, a signed-in desktop visit with a second order and a reload, and a win-back visit 40 days later. Run every script through it:
-
-    node dist/cli.js run scripts/*.js --requests examples/journey.json --table
-
-The last row reads `visitCount` 3, `purchaseCount` 2, `lifetimeOrderValue` 100.5, `engagementSegment` reactivated, `firstTouchCampaign` spring, `lastTouchCampaign` winback. That assumes a profile lifetime of at least 40 days; with `--lifetime 14`, Target's default, the third session is a new visitor.
-
-### Request format
-
-`--requests` takes a JSON array. Each element is one location (mbox) request:
-
-| Field | Meaning |
-|---|---|
-| `mbox` | `{ "name": "...", "params": { ... } }`. Params starting with `profile.` persist as profile parameters. |
-| `page`, `landing`, `referrer` | URLs. `landing` defaults to `page`. |
-| `profile` | `{ "params", "geolocation", "mobile", "browserTime", ... }` |
-| `user` | `{ "isNewSession", "isFirstSession", "daysSinceLastVisit", "browser", ... }` |
-| `crs` | Customer attributes for `crs.get(...)`, keyed `"<Datasource Name>.<Attribute name>"`. |
-| `now` | Fixed clock for `new Date()` in the script, milliseconds since the epoch. |
+- Runtime errors, such as reading a property of `null` or of a parameter the page did not send. Replay real requests with `tps run` to find them, and wrap scripts in try/catch (the `no-try-catch` rule).
+- Type mistakes. Mbox and profile parameters arrive as strings, so `mbox.param('orderTotal') + 1` concatenates.
+- Loop counts whose bound is not a literal. `for (var i = 0; i < a.length; i++)` gets an `open-ended-loop` warning, but its iterations are not counted towards the 50.
+- Slow regexes other than a leading `.*`. `/(a+)+b/` gets only the general `regex` warning.
+- Recursion through more than one function: `a` calling `b` calling `a`.
+- Reading another script's result through `user.get` with a computed name, or when that script was not linted in the same run.
+- Forbidden globals reached through properties, such as `[].constructor.constructor`. The `forbidden-global` rule matches names.
+- Rhino's behaviour. Lint checks ES5 syntax; `tps run` executes on V8 with a time limit, not on Rhino with Target's instruction counter, so how close a script is to Target's limits can only be judged in Target (mboxTrace, or a response token).
 
 ## Library
 
@@ -141,8 +270,9 @@ lint(purchaseCount.source).ok;      // true
     npm test                 # Vitest
     npm run coverage         # Vitest with v8 coverage and thresholds
     npm run build
+    node dist/cli.js lint scripts/*.js
     node .github/scripts/pack-check.mjs   # fail if npm pack would ship more than dist, scripts, README and licence
-    .github/scripts/pack-smoke.sh   # pack, install into a temp project, run tps and import it
+    .github/scripts/pack-smoke.sh         # pack, install into a temp project, run the quick start, import it
 
 CI runs all of these on Node 22, 24 and 26.
 
@@ -150,4 +280,4 @@ CI runs all of these on Node 22, 24 and 26.
 
 Local execution uses V8 with a wall-clock timeout, not Rhino's instruction counter. Run trusted scripts only; Node's `vm` is not a security sandbox.
 
-MIT licence. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+MIT licence. Changes are listed in [CHANGELOG.md](CHANGELOG.md); the release steps are in [docs/release.md](docs/release.md).
