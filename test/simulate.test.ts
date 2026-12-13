@@ -69,3 +69,26 @@ describe("Journey", () => {
     expect(sim.state.attributes.recency).toBe(3);
   });
 });
+
+describe("profileLifetimeDays", () => {
+  const counter = { name: "hits", source: "return (user.get('hits') || 0) + 1;" };
+  const journey = () => new Journey().hit("a").days(10).session().hit("b").days(20).session().hit("c");
+
+  it("never expires the profile when unset", () => {
+    expect(journey().run([counter]).state.attributes.hits).toBe(3);
+  });
+
+  it("starts a new profile after a gap longer than the lifetime, as Target does", () => {
+    const sim = journey().run([counter], { profileLifetimeDays: 14 });
+    expect(sim.steps.map((s) => s.attributes.hits)).toEqual([1, 2, 1]);
+    expect(journey().run([counter], { profileLifetimeDays: 90 }).state.attributes.hits).toBe(3);
+  });
+
+  it("clears locals and profile parameters too", () => {
+    const local = { name: "seen", source: "var v = user.getLocal('v'); user.setLocal('v', 1); return v ? 'again' : 'first';" };
+    const sim = new Journey().hit("a", { params: { "profile.tier": "gold" } }).days(15).session().hit("b")
+      .run([local], { profileLifetimeDays: 14 });
+    expect(sim.state.attributes.seen).toBe("first");
+    expect(sim.state.profileParams).toEqual({});
+  });
+});

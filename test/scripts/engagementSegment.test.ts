@@ -18,4 +18,13 @@ describe("engagementSegment", () => {
       "new", "new", "active", "returning", "returning", "reactivated", "active",
     ]);
   });
+
+  it("under Target's default 14-day profile lifetime, a long absence starts over as new", () => {
+    const sim = new Journey()
+      .hit("home")
+      .days(10).session().hit("home")
+      .days(20).session().hit("home")
+      .run([segment], { profileLifetimeDays: 14 });
+    expect(sim.steps.map((s) => s.attributes.engagementSegment)).toEqual(["new", "returning", "new"]);
+  });
 });

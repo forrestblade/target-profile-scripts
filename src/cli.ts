@@ -16,6 +16,7 @@ Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, now }
   --json              print the final user.* attributes as JSON only
   --table             print user.* after every request as a table, one column per script
+  --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
 `;
 
 class InputError extends Error {}
@@ -91,14 +92,18 @@ function cmdLint(files: string[]): number {
   return failed ? 1 : 0;
 }
 
-function cmdRun(files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean): number {
+function cmdRun(files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string): number {
   if (files.length === 0 || !requestsFile) {
     console.error(USAGE);
     return 2;
   }
+  const profileLifetimeDays = lifetime === undefined ? undefined : Number(lifetime);
+  if (profileLifetimeDays !== undefined && !(profileLifetimeDays > 0)) {
+    throw new InputError(`--lifetime needs a number of days above 0, got ${lifetime}`);
+  }
   const scripts = readScripts(files);
   const requests = readRequests(requestsFile);
-  const sim = simulate(scripts, requests);
+  const sim = simulate(scripts, requests, { profileLifetimeDays });
   if (json) {
     console.log(JSON.stringify(sim.state.attributes, null, 2));
   } else if (asTable) {
@@ -127,6 +132,7 @@ function main(argv: string[]): number {
         requests: { type: "string" },
         json: { type: "boolean", default: false },
         table: { type: "boolean", default: false },
+        lifetime: { type: "string" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
       },
@@ -148,7 +154,7 @@ function main(argv: string[]): number {
   }
   try {
     if (command === "lint") return cmdLint(files);
-    if (command === "run") return cmdRun(files, values.requests, values.json ?? false, values.table ?? false);
+    if (command === "run") return cmdRun(files, values.requests, values.json ?? false, values.table ?? false, values.lifetime);
   } catch (err) {
     if (err instanceof InputError) {
       console.error(`tps: ${err.message}`);

@@ -28,6 +28,17 @@ describe("CLI", () => {
     expect(result.stdout).toMatch(/^all \d+ scripts  ~\d+ instructions per mbox call$/m);
   });
 
+  it("drops the profile after --lifetime idle days", () => {
+    const run = (...extra: string[]) =>
+      cli("run", "scripts/visitCount.js", "scripts/engagementSegment.js", "--requests", "examples/journey.json", "--json", ...extra);
+    expect(JSON.parse(run().stdout)).toMatchObject({ visitCount: 3, engagementSegment: "reactivated" });
+    expect(JSON.parse(run("--lifetime", "14").stdout)).toMatchObject({ visitCount: 1, engagementSegment: "new" });
+    expect(JSON.parse(run("--lifetime", "90").stdout)).toMatchObject({ visitCount: 3, engagementSegment: "reactivated" });
+    const bad = run("--lifetime", "soon");
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toContain("--lifetime");
+  });
+
   it("fails non-ES5 syntax with exit code 1", () => {
     const result = cli("lint", "test/fixtures/non-es5.js");
     expect(result.status, result.stderr).toBe(1);

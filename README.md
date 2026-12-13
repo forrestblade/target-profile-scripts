@@ -49,7 +49,7 @@ The package ships the compiled library, the `tps` command and the `scripts/` fol
     tps run <script.js>... --requests <file>    replay requests through the scripts
     tps --help | --version
 
-`lint` exits 1 if any script has an error. `run` prints each request and what each script returned; `--json` prints only the final `user.*` attributes, and `--table` prints `user.*` after every request, one column per script. Both commands exit 2 on bad input (missing file, requests that are not a JSON array).
+`lint` exits 1 if any script has an error. `run` prints each request and what each script returned; `--json` prints only the final `user.*` attributes, and `--table` prints `user.*` after every request, one column per script. `--lifetime <days>` drops the visitor's profile after that many idle days, as Target does (14 by default, up to 90 on request to Adobe); without it, the profile never expires. Both commands exit 2 on bad input (missing file, requests that are not a JSON array).
 
 From a clone, use `node dist/cli.js` in place of `tps`:
 
@@ -62,7 +62,7 @@ From a clone, use `node dist/cli.js` in place of `tps`:
 
     node dist/cli.js run scripts/*.js --requests examples/journey.json --table
 
-The last row reads `visitCount` 3, `purchaseCount` 2, `lifetimeOrderValue` 100.5, `engagementSegment` reactivated, `firstTouchCampaign` spring, `lastTouchCampaign` winback.
+The last row reads `visitCount` 3, `purchaseCount` 2, `lifetimeOrderValue` 100.5, `engagementSegment` reactivated, `firstTouchCampaign` spring, `lastTouchCampaign` winback. That assumes a profile lifetime of at least 40 days; with `--lifetime 14`, Target's default, the third session is a new visitor.
 
 ### Request format
 
