@@ -18,6 +18,11 @@ export interface RequestInput {
   referrer?: string;
   profile?: ProfileInput;
   user?: UserInput;
+  /**
+   * Customer attributes for `crs.get('<Datasource Name>.<Attribute name>')`,
+   * keyed by that full dotted name.
+   */
+  crs?: Record<string, string>;
   /** Fixed clock for `new Date()` and `Date.now()` inside the script, ms since epoch. */
   now?: number;
 }
@@ -42,6 +47,20 @@ export interface Sandbox {
   mbox: TargetMbox;
   profile: TargetProfile;
   user: TargetUser;
+  crs: TargetCrs;
+}
+
+/** Customer attributes, read with `crs.get('<Datasource Name>.<Attribute name>')`. Null when not set. */
+export interface TargetCrs {
+  get(name: string): string | null;
+}
+
+export function createCrs(values: Record<string, string> = {}): TargetCrs {
+  return Object.freeze({
+    get(name: string): string | null {
+      return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : null;
+    },
+  });
 }
 
 export function createSandbox(scriptName: string, request: RequestInput, state: VisitorState): Sandbox {
@@ -59,6 +78,7 @@ export function createSandbox(scriptName: string, request: RequestInput, state: 
     mbox: createMbox(request.mbox?.name, request.mbox?.params),
     profile: createProfile({ ...request.profile, params: state.profileParams }),
     user: createUser(state, scriptName, request.user),
+    crs: createCrs(request.crs),
   };
 }
 

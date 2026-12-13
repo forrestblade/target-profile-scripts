@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createMbox } from "../src/mbox.js";
 import { createProfile } from "../src/profile.js";
+import { runScript } from "../src/run.js";
+import { createVisitorState } from "../src/user.js";
 
 describe("createMbox", () => {
   it("exposes name and params", () => {
@@ -36,5 +38,19 @@ describe("createProfile", () => {
     expect(profile.mobile.isMobilePhone).toBe(true);
     expect(profile.mobile.isTablet).toBe(false);
     expect(profile.sessionCount).toBe(0);
+  });
+});
+
+describe("documented extras", () => {
+  it("exposes profile.mobile.deviceVendor, empty by default", () => {
+    expect(createProfile().mobile.deviceVendor).toBe("");
+    expect(createProfile({ mobile: { deviceVendor: "Apple", isTablet: true } }).mobile.deviceVendor).toBe("Apple");
+  });
+
+  it("reads customer attributes with crs.get and returns null when missing", () => {
+    const src = "return crs.get('CRM Data.tier') || 'none';";
+    const state = createVisitorState();
+    expect(runScript({ name: "t", source: src }, { crs: { "CRM Data.tier": "gold" } }, state).value).toBe("gold");
+    expect(runScript({ name: "t", source: src }, {}, state).value).toBe("none");
   });
 });

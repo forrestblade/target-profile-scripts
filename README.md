@@ -6,7 +6,7 @@ A local test harness and 12 reusable Adobe Target profile scripts. Run scripts a
 
 ## What's here
 
-- `src/` models `page`, `landing`, `referrer`, `mbox`, `profile` and `user` from Adobe's [profile script reference](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters) and [variable glossary](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/variables-profiles-parameters-methods). Visitor attributes, profile parameters and per-script locals persist across requests.
+- `src/` models `page`, `landing`, `referrer`, `mbox`, `profile`, `user` and `crs` (customer attributes) from Adobe's [profile script reference](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters) and [variable glossary](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/variables-profiles-parameters-methods). Visitor attributes, profile parameters and per-script locals persist across requests.
 - `src/lint.ts` checks ES5 syntax, script length, loop counts, regexes, unsupported globals and cross-script dependencies. Instruction counts are estimates; length and loop warnings follow Adobe's recommendations.
 - `scripts/` reusable scripts. Each has a header saying what it returns and what the page has to send.
 
@@ -74,6 +74,7 @@ The last row reads `visitCount` 3, `purchaseCount` 2, `lifetimeOrderValue` 100.5
 | `page`, `landing`, `referrer` | URLs. `landing` defaults to `page`. |
 | `profile` | `{ "params", "geolocation", "mobile", "browserTime", ... }` |
 | `user` | `{ "isNewSession", "isFirstSession", "daysSinceLastVisit", "browser", ... }` |
+| `crs` | Customer attributes for `crs.get(...)`, keyed `"<Datasource Name>.<Attribute name>"`. |
 | `now` | Fixed clock for `new Date()` in the script, milliseconds since the epoch. |
 
 ## Library
