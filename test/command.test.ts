@@ -148,6 +148,23 @@ describe("main", () => {
       expect(lines[3]).toContain('{"n":1}');
     });
 
+    it("reports a return value that cannot be stored instead of crashing, in every output mode", () => {
+      const bad = file("badjson.js", "return { toJSON: function () { throw new Error('nope'); } };\n");
+      const hang = file("hang.js", "return { get x() { for (;;) {} } };\n");
+      for (const script of [bad, hang]) {
+        const plain = tps("run", script, visitCount, "--requests", requests);
+        expect(plain.code).toBe(1);
+        expect(plain.stdout).toMatch(/-> ERROR returned value cannot be stored: /);
+        expect(plain.stdout.split("\n").at(-1)).toBe('final user.*: {"visitCount":1}');
+        const json = tps("run", script, visitCount, "--requests", requests, "--json");
+        expect(json.code).toBe(1);
+        expect(JSON.parse(json.stdout)).toEqual({ visitCount: 1 });
+        const table = tps("run", script, "--requests", requests, "--table");
+        expect(table.code).toBe(1);
+        expect(table.stderr).toMatch(/^#1 \w+: returned value cannot be stored: /);
+      }
+    });
+
     it("prints only the final attributes with --json", () => {
       const r = tps("run", purchaseCount, "--requests", requests, "--json");
       expect(JSON.parse(r.stdout)).toEqual({ purchaseCount: 2 });

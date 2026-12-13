@@ -121,3 +121,83 @@ describe("runScript", () => {
     expect(r.value).toBe("undefined,undefined,undefined,undefined,undefined,object");
   });
 });
+
+describe("runScript return values", () => {
+  const run = (source: string, timeoutMs = 50) => {
+    const state = createVisitorState({ bad: "keep" });
+    return { result: runScript({ name: "bad", source }, {}, state, { timeoutMs }), state };
+  };
+
+  /** The return value is refused with a clear error and the old attribute stays. */
+  function refused(source: string, reason: RegExp, timeoutMs?: number) {
+    const { result, state } = run(source, timeoutMs);
+    expect(result.error).toBeInstanceOf(Error);
+    expect(result.error?.message).toMatch(/^returned value cannot be stored: /);
+    expect(result.error?.message).toMatch(reason);
+    expect(result.value).toBeUndefined();
+    expect(state.attributes.bad).toBe("keep");
+  }
+
+  it("refuses a value whose toJSON throws", () => {
+    refused("return { toJSON: function () { throw new Error('nope'); } };", /nope/);
+    refused("return [1, { toJSON: function () { throw 'plain'; } }];", /plain/);
+  });
+
+  it("stops a getter or toJSON that never returns", () => {
+    refused("return { get x() { for (;;) {} } };", /timed out/i);
+    refused("return { toJSON: function () { while (true) {} } };", /timed out/i);
+  });
+
+  it("refuses cyclic objects", () => {
+    refused("var o = {}; o.self = o; return o;", /circular/i);
+    refused("var a = []; a.push(a); return a;", /circular/i);
+  });
+
+  it("refuses BigInt, symbols and functions", () => {
+    refused("return 1n;", /bigint/i);
+    refused("return { n: 1n };", /bigint/i);
+    refused("return Symbol('s');", /symbol/i);
+    refused("return function () {};", /function/i);
+    refused("return { toJSON: function () {} };", /toJSON returned nothing/);
+  });
+
+  it("refuses a Proxy whose traps throw or never return", () => {
+    refused("return new Proxy({}, { ownKeys: function () { throw new Error('trap'); } });", /trap/);
+    refused("return new Proxy({ a: 1 }, { get: function () { throw new Error('get trap'); } });", /get trap/);
+    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i);
+    refused("var p = Proxy.revocable({}, {}); p.revoke(); return p.proxy;", /revoked/i);
+  });
+
+  it("stores or refuses a very deep object, without throwing to the caller", () => {
+    // Node 22 and 24 overflow the stack in JSON.stringify at this depth; Node 26 does not.
+    const { result, state } = run("var o = {}; for (var i = 0; i < 1e5; i++) o = { o: o }; return o;", 2_000);
+    if (result.error) {
+      expect(result.error.message).toMatch(/^returned value cannot be stored: .*call stack/i);
+      expect(state.attributes.bad).toBe("keep");
+    } else {
+      expect(JSON.stringify(result.value)).toHaveLength(600_002);
+    }
+  });
+
+  it("stores objects as plain JSON data from this realm", () => {
+    const { result, state } = run("return { a: [1, 'b', null], d: new Date(0), skip: undefined, f: function () {} };");
+    expect(result.error).toBeUndefined();
+    expect(result.value).toEqual({ a: [1, "b", null], d: "1970-01-01T00:00:00.000Z" });
+    expect(Object.getPrototypeOf(result.value)).toBe(Object.prototype);
+    expect(state.attributes.bad).toBe(result.value);
+  });
+
+  it("keeps primitives as they are", () => {
+    expect(run("return 'x';").result.value).toBe("x");
+    expect(run("return 0;").result.value).toBe(0);
+    expect(run("return false;").result.value).toBe(false);
+    expect(run("return null;").result.value).toBeNull();
+    expect(run("return NaN;").result.value).toBeNaN();
+  });
+
+  it("serializes with the original JSON even if the script replaced it", () => {
+    const { result } = run("JSON.stringify = function () { return '\"fake\"'; }; return { real: true };");
+    expect(result.value).toEqual({ real: true });
+    expect(run("JSON = null; return [1];").result.value).toEqual([1]);
+  });
+});

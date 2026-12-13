@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import vm from "node:vm";
 import { createMbox, type TargetMbox } from "./mbox.js";
 import { createProfile, type ProfileInput, type TargetProfile } from "./profile.js";
@@ -122,22 +123,70 @@ export function runScript(
     console: Object.freeze({ log() {}, warn() {}, error() {}, info() {} }),
   });
 
+  const timeoutMs = options.timeoutMs ?? 100;
+  // Taken before the script runs, so a script that replaces JSON cannot change how its result is stored.
+  const stringify = vm.runInContext("JSON.stringify", context) as unknown;
   const started = performance.now();
+  let returned: unknown;
   try {
     if (request.now !== undefined) {
       vm.runInContext(FIXED_CLOCK_PRELUDE, context)(request.now);
     }
-    const value: unknown = vm.runInContext(`(function () {\n${script.source}\n})()`, context, {
+    returned = vm.runInContext(`(function () {\n${script.source}\n})()`, context, {
       filename: `${script.name}.js`,
-      timeout: options.timeoutMs ?? 100,
+      timeout: timeoutMs,
     });
-    if (value !== undefined) {
-      state.attributes[script.name] = value;
-    }
-    return { name: script.name, value, durationMs: performance.now() - started };
   } catch (e) {
-    return { name: script.name, value: undefined, error: toError(e, context, options.timeoutMs ?? 100), durationMs: performance.now() - started };
+    return { name: script.name, value: undefined, error: toError(e, context, timeoutMs), durationMs: performance.now() - started };
   }
+  let value: unknown;
+  try {
+    value = storable(returned, stringify, context, timeoutMs);
+  } catch (e) {
+    const cause = toError(e, context, timeoutMs);
+    const error = new Error(`returned value cannot be stored: ${cause.message}`, { cause });
+    return { name: script.name, value: undefined, error, durationMs: performance.now() - started };
+  }
+  if (value !== undefined) {
+    state.attributes[script.name] = value;
+  }
+  return { name: script.name, value, durationMs: performance.now() - started };
+}
+
+/**
+ * What a script returned, as plain data the runner can keep and print. Primitives
+ * pass through. Objects, arrays and Proxies are turned into JSON inside the
+ * script's own context, under the script's time limit, and parsed back here,
+ * because reading them runs script code: a `toJSON` or getter that throws or
+ * never returns, a Proxy trap, a cycle or a BigInt. Anything else is refused.
+ * Throws whatever went wrong, for the caller to report.
+ */
+function storable(value: unknown, stringify: unknown, context: vm.Context, timeoutMs: number): unknown {
+  switch (typeof value) {
+    case "undefined":
+    case "string":
+    case "number":
+    case "boolean":
+      return value;
+    case "bigint":
+      throw new TypeError("a BigInt is not JSON data");
+    case "symbol":
+      throw new TypeError("a symbol is not JSON data");
+    case "function":
+      throw new TypeError("a function is not JSON data");
+  }
+  if (value === null) return null;
+  // A name the script cannot guess, so it cannot have set a trap on it.
+  const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
+  let json: unknown;
+  try {
+    context[slot] = [stringify, value];
+    json = vm.runInContext(`${slot}[0](${slot}[1])`, context, { timeout: timeoutMs });
+  } finally {
+    delete context[slot];
+  }
+  if (typeof json !== "string") throw new TypeError("its toJSON returned nothing that JSON can hold");
+  return JSON.parse(json);
 }
 
 // Reads name, message and stack of whatever a script threw, inside the script's
