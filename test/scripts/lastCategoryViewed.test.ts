@@ -23,4 +23,11 @@ describe("lastCategoryViewed", () => {
     const sim = new Journey().hit("pdp", { profile: { params: { category: "Hats" } } }).run([lastCategory]);
     expect(sim.state.attributes.lastCategoryViewed).toBe("hats");
   });
+
+  it("reads Adobe's user.categoryId first and keeps the first of a comma list", () => {
+    const sim = new Journey()
+      .hit("pdp", { params: { "user.categoryId": "Shoes,Nike,Running", category: "ignored" } })
+      .run([lastCategory]);
+    expect(sim.state.attributes.lastCategoryViewed).toBe("shoes");
+  });
 });
