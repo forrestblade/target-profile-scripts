@@ -123,7 +123,7 @@ describe("runScript on random scripts", () => {
     fc.assert(
       fc.property(value, request, (returned, req) => {
         const state = createVisitorState();
-        const result = runScript({ name: "s", source: `return ${returned};` }, req, state, { timeoutMs: 50 });
+        const result = runScript({ name: "s", source: `return ${returned};` }, req, state, { timeoutMs: 200 });
         if (result.error) {
           expect(result.error).toBeInstanceOf(Error);
           expect(state.attributes.s).toBeUndefined();

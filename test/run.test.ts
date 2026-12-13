@@ -123,7 +123,8 @@ describe("runScript", () => {
 });
 
 describe("runScript return values", () => {
-  const run = (source: string, timeoutMs = 50) => {
+  // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 300 ms.
+  const run = (source: string, timeoutMs = 2_000) => {
     const state = createVisitorState({ bad: "keep" });
     return { result: runScript({ name: "bad", source }, {}, state, { timeoutMs }), state };
   };
@@ -144,8 +145,8 @@ describe("runScript return values", () => {
   });
 
   it("stops a getter or toJSON that never returns", () => {
-    refused("return { get x() { for (;;) {} } };", /timed out/i);
-    refused("return { toJSON: function () { while (true) {} } };", /timed out/i);
+    refused("return { get x() { for (;;) {} } };", /timed out/i, 300);
+    refused("return { toJSON: function () { while (true) {} } };", /timed out/i, 300);
   });
 
   it("refuses cyclic objects", () => {
@@ -164,7 +165,7 @@ describe("runScript return values", () => {
   it("refuses a Proxy whose traps throw or never return", () => {
     refused("return new Proxy({}, { ownKeys: function () { throw new Error('trap'); } });", /trap/);
     refused("return new Proxy({ a: 1 }, { get: function () { throw new Error('get trap'); } });", /get trap/);
-    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i);
+    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i, 300);
     refused("var p = Proxy.revocable({}, {}); p.revoke(); return p.proxy;", /revoked/i);
   });
 
