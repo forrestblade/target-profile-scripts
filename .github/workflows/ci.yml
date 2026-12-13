@@ -34,5 +34,7 @@ jobs:
         run: node .github/scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
       - run: npm run build
       - run: node dist/cli.js lint scripts/*.js
+      - name: Check what npm pack would ship
+        run: node .github/scripts/pack-check.mjs
       - name: Pack, install and smoke-test the tarball
         run: .github/scripts/pack-smoke.sh
