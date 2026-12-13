@@ -155,14 +155,14 @@ describe("main", () => {
       const bad = file("badjson.js", "return { toJSON: function () { throw new Error('nope'); } };\n");
       const hang = file("hang.js", "return { get x() { for (;;) {} } };\n");
       for (const script of [bad, hang]) {
-        const plain = tps("run", script, visitCount, "--requests", requests, "--timeout", "100");
+        const plain = tps("run", script, visitCount, "--requests", requests, "--timeout", "300");
         expect(plain.code).toBe(1);
         expect(plain.stdout).toMatch(/-> ERROR returned value cannot be stored: /);
         expect(plain.stdout.split("\n").at(-1)).toBe('final user.*: {"visitCount":1}');
-        const json = tps("run", script, visitCount, "--requests", requests, "--json", "--timeout", "100");
+        const json = tps("run", script, visitCount, "--requests", requests, "--json", "--timeout", "300");
         expect(json.code).toBe(1);
         expect(JSON.parse(json.stdout)).toEqual({ visitCount: 1 });
-        const table = tps("run", script, "--requests", requests, "--table", "--timeout", "100");
+        const table = tps("run", script, "--requests", requests, "--table", "--timeout", "300");
         expect(table.code).toBe(1);
         expect(table.stderr).toMatch(/^#1 \w+: returned value cannot be stored: /);
       }

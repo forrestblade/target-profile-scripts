@@ -130,7 +130,7 @@ describe("CLI", () => {
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     const late = join(tmp, "late.js");
     writeFileSync(late, "Promise.reject(new Error('late'));\n(async function () { throw { get message() { for (;;) {} } }; })();\nreturn 1;\n");
-    const result = cli("run", late, "--requests", "examples/requests.json", "--timeout", "100");
+    const result = cli("run", late, "--requests", "examples/requests.json", "--timeout", "400");
     expect(result.status).toBe(1);
     expect(result.stdout.split("\n")).toContain('   late -> ERROR script "late" left 2 promises rejected that nothing handled; the first: late');
     expect(result.stderr).toBe("");

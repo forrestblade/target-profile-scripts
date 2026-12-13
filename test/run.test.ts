@@ -111,7 +111,9 @@ describe("runScript", () => {
   });
 
   it("does not hang on a thrown value whose getter never returns", () => {
-    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 50 });
+    // The getter spends the whole budget; it must be long enough that the body itself, which
+    // took up to 60 ms to start on a busy machine, finishes first.
+    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 400 });
     expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
   });
 
@@ -285,7 +287,7 @@ describe("runScript promises a script leaves rejected", () => {
   });
 
   it("does not hang on a rejection reason that cannot be read", () => {
-    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 200);
+    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 400);
     expect(result.error?.message).toBe('script "late" left a promise rejected that nothing handled: Script threw a value that cannot be read as text');
   });
 
@@ -298,7 +300,7 @@ describe("runScript promises a script leaves rejected", () => {
   });
 
   it("handles a rejection even when the script hid Promise's constructor behind a getter", () => {
-    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;", 200);
+    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;", 400);
     expect(result.error?.message).toMatch(/rejected that nothing handled: 1$/);
   });
 
