@@ -251,7 +251,7 @@ Lint reads the source; it does not run it, and it does not know your data. A scr
 - Slow regexes other than a leading `.*`. `/(a+)+b/` gets only the general `regex` warning.
 - Recursion through more than one function: `a` calling `b` calling `a`.
 - Reading another script's result through `user.get` with a computed name, or when that script was not linted in the same run.
-- Forbidden globals reached through computed property names. `forbidden-global` flags the names it reads and `x.constructor.constructor`, but not `[][c][c]` with `var c = 'constructor'`.
+- Forbidden globals reached through computed property names or one `.constructor` of a function. `forbidden-global` flags the names it reads and `x.constructor.constructor`, but not `[][c][c]` with `var c = 'constructor'`, nor `(function () {}).constructor` or `Object.getPrototypeOf(f).constructor`, which are `Function` too.
 - Rhino's behaviour. Lint checks ES5 syntax; `tps run` executes on V8 with a time limit, not on Rhino with Target's instruction counter, so how close a script is to Target's limits can only be judged in Target (mboxTrace, or a response token).
 
 ## Library

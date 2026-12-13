@@ -46,4 +46,9 @@ describe("documented lint limits", () => {
     expect(errors("return [].constructor.constructor('return 1')();")).toEqual(["forbidden-global"]);
     expect(errors("var c = 'constructor'; return [][c][c]('return 1')();")).toEqual([]);
   });
+
+  it("does not see Function reached through one .constructor of a function", () => {
+    expect(errors("return (function () {}).constructor('return 1')();")).toEqual([]);
+    expect(errors("function f() {} return Object.getPrototypeOf(f).constructor('return 1')();")).toEqual([]);
+  });
 });
