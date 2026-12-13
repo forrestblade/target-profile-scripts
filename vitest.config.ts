@@ -12,7 +12,8 @@ export default defineConfig({
       // cli.ts is the two-line binary around command.ts and runs only as a child process in test/cli.test.ts; index.ts only re-exports.
       exclude: ["src/cli.ts", "src/index.ts"],
       reporter: ["text", "json-summary"],
-      thresholds: { statements: 95, branches: 90, functions: 85, lines: 95 },
+      // Just under the numbers on 2026-12-13 (97.68 / 94.75 / 92.59 / 99.19), so a drop fails CI.
+      thresholds: { statements: 97, branches: 94, functions: 92, lines: 99 },
     },
   },
 });
