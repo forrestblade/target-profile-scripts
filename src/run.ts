@@ -35,7 +35,8 @@ export interface RunOptions {
    * Wall-clock cap in ms for one script, independent of Target's instruction counter. Default 100.
    * It is one budget for the whole run: the body and its promise jobs, reading the return value,
    * and describing what the script threw all come out of it. It starts when the script's
-   * own code starts, so the runner's setup of the context does not count.
+   * own code starts, so the runner's setup of the context does not count. A whole number
+   * from 1 to 4294967295 (Node's longest vm time-out); anything else throws a RangeError.
    */
   timeoutMs?: number;
 }
@@ -130,6 +131,12 @@ export function runScript(
   state: VisitorState,
   options: RunOptions = {},
 ): RunResult {
+  const timeoutMs = options.timeoutMs ?? 100;
+  // A caller's mistake, not the script's, so it throws: Node would reject NaN with its own
+  // message and run 0, a negative or a fraction as an instant time-out.
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > VM_TIMEOUT_MAX_MS) {
+    throw new RangeError(`timeoutMs needs a whole number of milliseconds from 1 to ${VM_TIMEOUT_MAX_MS}, got ${String(timeoutMs)}`);
+  }
   const sandbox = createSandbox(script.name, request, state);
   // afterEvaluate gives the context its own promise job queue, drained at the end
   // of each runInContext and so under its time limit. On the shared queue a
@@ -139,7 +146,7 @@ export function runScript(
   // runBody puts copies of the sandbox objects made inside the context on it.
   const context = vm.createContext(Object.create(null), { microtaskMode: "afterEvaluate" });
 
-  const clock = new Budget(options.timeoutMs ?? 100);
+  const clock = new Budget(timeoutMs);
   // [JSON.stringify, the function that settles its promises], read before the body runs.
   const intrinsics: unknown[] = [];
   const promises = trackPromises();
@@ -302,7 +309,7 @@ const CALL = new vm.Script("call[0](call[1], call[2])");
 const DRAIN = new vm.Script("void 0");
 const SETTLE_FLOOR_MS = 20;
 /** The longest time-out Node's vm takes, 2^32 - 1 ms (about 50 days). */
-const VM_TIMEOUT_MAX_MS = 4_294_967_295;
+export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
 
 /**
  * Handles every unchained promise and returns the reasons of the ones that were

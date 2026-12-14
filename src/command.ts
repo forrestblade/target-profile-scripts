@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { lintAll, type Problem } from "./lint.js";
 import { loadScripts } from "./load.js";
-import type { RequestInput } from "./run.js";
+import { type RequestInput, VM_TIMEOUT_MAX_MS as MAX_TIMEOUT_MS } from "./run.js";
 import { simulate, type Simulation } from "./simulate.js";
 
 const USAGE = `tps: Adobe Target profile scripts, locally
@@ -139,8 +139,6 @@ function cmdLint(files: string[], io: Output): number {
   }
   return failed ? 1 : 0;
 }
-
-const MAX_TIMEOUT_MS = 4_294_967_295;
 
 function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string, timeout?: string): number {
   if (files.length === 0 || !requestsFile) {

@@ -433,12 +433,21 @@ describe("runScript time budget", () => {
     }
   });
 
-  it("runs a script on a budget longer than Node's vm limit", () => {
-    for (const timeoutMs of [1e10, Infinity]) {
-      const r = runScript({ name: "long", source: "Promise.reject(0).catch(function () {}); return 1;" }, {}, createVisitorState(), { timeoutMs });
-      expect(r.error, String(timeoutMs)).toBeUndefined();
-      expect(r.value).toBe(1);
+  it("runs a script on Node's longest vm time-out", () => {
+    const r = runScript({ name: "long", source: "Promise.reject(0).catch(function () {}); return 1;" }, {}, createVisitorState(), { timeoutMs: 4_294_967_295 });
+    expect(r.error).toBeUndefined();
+    expect(r.value).toBe(1);
+  });
+
+  it("refuses a budget that is not a whole number of milliseconds from 1 to 4294967295, as --timeout does", () => {
+    const state = createVisitorState();
+    for (const timeoutMs of [Number.NaN, 0, -3, 1.5, 4_294_967_296, 1e10, Infinity, "100" as unknown as number]) {
+      expect(() => runScript({ name: "t", source: "return 1;" }, {}, state, { timeoutMs }), String(timeoutMs)).toThrow(
+        new RangeError(`timeoutMs needs a whole number of milliseconds from 1 to 4294967295, got ${String(timeoutMs)}`),
+      );
     }
+    expect(state.attributes.t).toBeUndefined();
+    expect(runScript({ name: "t", source: "return 1;" }, {}, state, { timeoutMs: 1_000 }).value).toBe(1);
   });
 
   it("names the whole budget in the timeout message", () => {
