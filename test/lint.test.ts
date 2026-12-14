@@ -21,6 +21,17 @@ if (mbox.name == 'orderThankyouPage') {
     expect(r.problems[0]).toMatchObject({ rule: "es5-syntax", severity: "error", line: 1 });
   });
 
+  it("says when a syntax error is newer JavaScript, and only then", () => {
+    for (const src of ["let x = 1; return x;", "var f = (a) => a; return f(1);", "var s = `a`; return s;", "class A {} return 1;"]) {
+      expect(lint(src).problems[0].message, src).toMatch(/; this is newer JavaScript .*, write it as ES5$/);
+    }
+    for (const src of ["reutrn 0;", "var = 1;", "return (1;"]) {
+      const p = lint(src).problems[0];
+      expect(p.rule, src).toBe("es5-syntax");
+      expect(p.message, src).not.toContain("newer JavaScript");
+    }
+  });
+
   it("rejects globals that do not exist server-side", () => {
     expect(rules("return fetch('/x');")).toContain("forbidden-global");
     expect(rules("var w = window.location; return w;")).toContain("forbidden-global");

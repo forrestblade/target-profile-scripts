@@ -323,10 +323,19 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
     ast = acorn.parse(source, { ecmaVersion: 5, sourceType: "script", allowReturnOutsideFunction: true });
   } catch (e) {
     const err = e as Error & { loc?: { line: number; column: number } };
+    // acorn's ES5 message for `let x` or `() =>` is a bare "Unexpected token"; say when it is newer JavaScript.
+    let modern = false;
+    try {
+      acorn.parse(source, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true });
+      modern = true;
+    } catch {
+      // A plain syntax error; acorn's message says enough.
+    }
+    const hint = modern ? "; this is newer JavaScript (let, const, arrow functions, template strings, classes...), write it as ES5" : "";
     push({
       rule: "es5-syntax",
       severity: "error",
-      message: `Not valid ES5 (Target runs Rhino): ${err.message.replace(/ \(\d+:\d+\)$/, "")}`,
+      message: `Not valid ES5 (Target runs Rhino): ${err.message.replace(/ \(\d+:\d+\)$/, "")}${hint}`,
       line: err.loc?.line,
       column: err.loc?.column !== undefined ? err.loc.column + 1 : undefined,
     });
