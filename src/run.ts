@@ -191,7 +191,17 @@ function runBody(script: ProfileScript, request: RequestInput, sandbox: Sandbox,
   if (request.now !== undefined) pinClock(request.now);
   // The budget is the script's: the setup above is ours and can be slow on a busy machine.
   clock.start();
-  return inContext(`(function () {\n${script.source}\n})()`, context, clock, `${script.name}.js`);
+  // Compiled as a function body on its own, never pasted into the runner's code: a source
+  // that closes a wrapper early is a SyntaxError here, and its line 1 is the file's line 1.
+  // A name the script cannot guess, as in storable.
+  const body = vm.compileFunction(script.source, [], { parsingContext: context, filename: `${script.name}.js` });
+  const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
+  context[slot] = body;
+  try {
+    return inContext(`${slot}()`, context, clock);
+  } finally {
+    delete context[slot];
+  }
 }
 
 // Made in the script's context, and run once before the script exists. It puts a copy
@@ -399,13 +409,13 @@ function isTimeout(e: unknown): boolean {
  * throws is caught in the context and handed back as a value: when a throw leaves
  * runInContext, Node reads the thrown value's `stack` after the time limit is over, so
  * a `stack` getter or Proxy trap that never returns would hang the runner. Only a
- * time-out still leaves runInContext as an exception. The wrapper stays on the code's
- * first line, so line numbers in a script's stack do not move.
+ * time-out still leaves runInContext as an exception. `code` is always the runner's own:
+ * script text pasted in here could close the wrapper and hand back any value as `out`.
  */
-function inContext(code: string, context: vm.Context, clock: Budget, filename?: string): unknown {
+function inContext(code: string, context: vm.Context, clock: Budget): unknown {
   let out: unknown[];
   try {
-    out = vm.runInContext(`(function () { try { return [false, ${code}]; } catch (e) { return [true, e]; } })()`, context, { filename, timeout: clock.left() });
+    out = vm.runInContext(`(function () { try { return [false, ${code}]; } catch (e) { return [true, e]; } })()`, context, { timeout: clock.left() });
   } catch (e) {
     if (isTimeout(e)) throw clock.timedOut();
     throw e;

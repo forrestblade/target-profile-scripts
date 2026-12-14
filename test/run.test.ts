@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runScript } from "../src/run.js";
@@ -530,5 +532,50 @@ describe("runScript sandbox escapes through constructors", () => {
     const state = createVisitorState({ stored: { x: 1 } });
     const r = run("user.setLocal('k', [1]); return [mbox.name, mbox.param(1), user.get('stored').x, user.getLocal('k')[0], user.header({}), Object.isFrozen(profile.geolocation)].join('|');", state);
     expect(r.value).toBe("m||1|1||true");
+  });
+});
+
+// Each source closes the runner's old wrapper `(function () { try { return [false, (function () {`
+// + source + `})()]; } catch (e) { return [true, e]; } })()` early, so the runner read what the
+// script chose as its [thrown, value] pair, with no time limit: each of these hung runScript.
+const close = "})()]; } catch (e) {} })(); ";
+const reopen = " || (function () { try { return [false, (function () {";
+const wrapperBreakouts: Record<string, string> = {
+  "a getter on 0 that never returns": `${close}({ get 0() { for (;;) {} } })${reopen}`,
+  "a getter on 1 that never returns": `${close}({ 0: false, get 1() { for (;;) {} } })${reopen}`,
+  "a Proxy whose trap never returns": `${close}new Proxy({}, { get: function () { for (;;) {} } })${reopen}`,
+  "a thrown stack getter that never returns": `${close}throw { get stack() { for (;;) {} } }; (function () { try { return [false, (function () {`,
+  "a thrown Proxy whose trap never returns": `${close}throw new Proxy({}, { get: function () { for (;;) {} } }); (function () { try { return [false, (function () {`,
+  "a forged value that skips the script": `${close}[false, 42]${reopen}`,
+};
+
+describe("runScript on a script that closes the runner's wrapper", () => {
+  it("fails each one with a SyntaxError instead of hanging", () => {
+    // In a child process, so a regression fails on the time limit instead of hanging Vitest:
+    // a host-side loop cannot be interrupted from the same thread.
+    const child = `import { runScript } from "./src/run.ts";
+import { createVisitorState } from "./src/user.ts";
+const sources = JSON.parse(process.argv[1]);
+const out = {};
+for (const [k, source] of Object.entries(sources)) {
+  const r = runScript({ name: "p", source }, {}, createVisitorState(), { timeoutMs: 2000 });
+  out[k] = [r.error?.name, r.value];
+}
+console.log(JSON.stringify(out));`;
+    const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", child, JSON.stringify(wrapperBreakouts)], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      encoding: "utf8",
+      timeout: 45_000,
+    });
+    expect(result.error, "the child hung").toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const want = Object.fromEntries(Object.keys(wrapperBreakouts).map((k) => [k, ["SyntaxError", null]]));
+    expect(JSON.parse(result.stdout)).toEqual(want);
+  }, 60_000);
+
+  it("keeps a script's own line numbers in its stack", () => {
+    const r = runScript({ name: "lines", source: "var a = 1;\nvar b = 2;\nthrow new Error('third');" }, {}, createVisitorState(), roomy);
+    expect(r.error?.message).toBe("third");
+    expect(r.error?.stack).toMatch(/lines\.js:3:/);
   });
 });
