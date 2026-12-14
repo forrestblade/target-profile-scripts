@@ -194,7 +194,7 @@ $ tps --version
 0.1.0
 ```
 
-A missing file, a requests file that is not a JSON array or holds a request of the wrong shape (`null`, or `"mbox": "home"` where an object belongs), a bad `--lifetime` or `--timeout`, an unknown option or command prints one line (plus the usage for the last two) and exits 2:
+A missing file, a requests file that is not a JSON array or holds a request of the wrong shape (`null`, `"mbox": "home"` where an object belongs, or a number as a param value), a bad `--lifetime` or `--timeout`, an unknown option or command prints one line (plus the usage for the last two) and exits 2:
 
 ```console
 $ tps run scripts/visitCount.js --requests package.json
@@ -209,9 +209,9 @@ $ echo $?
 
 | Field | Meaning |
 |---|---|
-| `mbox` | `{ "name": "...", "params": { ... } }`. Params starting with `profile.` persist as profile parameters. |
+| `mbox` | `{ "name": "...", "params": { ... } }`. Param values are strings, as Target sends them (`"orderTotal": "19.99"`, not `19.99`). Params starting with `profile.` persist as profile parameters. |
 | `page`, `landing`, `referrer` | URLs. `landing` defaults to `page`. |
-| `profile` | `{ "params", "geolocation", "mobile", "browserTime", ... }` |
+| `profile` | `{ "params", "geolocation", "mobile", "browserTime", ... }`; `params` values are strings too. |
 | `user` | `{ "isNewSession", "isFirstSession", "daysSinceLastVisit", "browser", ... }` |
 | `crs` | Customer attributes for `crs.get(...)`, keyed `"<Datasource Name>.<Attribute name>"`. |
 | `now` | Fixed clock for `new Date()` in the script, milliseconds since the epoch. |

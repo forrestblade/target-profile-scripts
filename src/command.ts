@@ -96,6 +96,14 @@ function requestProblem(request: unknown): string | undefined {
   for (const [parent, pname, name, ok, what] of nested) {
     if (parent?.[name] !== undefined && !ok(parent[name])) return `has ${pname}.${name} ${JSON.stringify(parent[name])}; it must be ${what}`;
   }
+  // Target hands every mbox and profile parameter to a script as text. A number here would
+  // hide the mistake test/lint-limits.test.ts describes: `mbox.param('orderTotal') + 1` concatenates.
+  for (const pname of ["mbox", "profile"]) {
+    const params = (request[pname] as Record<string, unknown> | undefined)?.params as Record<string, unknown> | undefined;
+    for (const [key, value] of Object.entries(params ?? {})) {
+      if (typeof value !== "string") return `has ${pname}.params.${key} ${JSON.stringify(value)}; it must be a string, as Target sends parameters as text`;
+    }
+  }
   return undefined;
 }
 

@@ -210,6 +210,11 @@ describe("main", () => {
         ['[{"now": "today"}]', 'request #1 has now "today"; it must be a number'],
         ['[{"mbox": {"params": null}}]', "request #1 has mbox.params null; it must be an object"],
         ['[{"user": {"activeCampaigns": 5}}]', "request #1 has user.activeCampaigns 5; it must be an array"],
+        [
+          '[{"mbox": {"name": "thanks", "params": {"orderId": "A1", "orderTotal": 19.99}}}]',
+          "request #1 has mbox.params.orderTotal 19.99; it must be a string, as Target sends parameters as text",
+        ],
+        ['[{}, {"profile": {"params": {"vip": true}}}]', "request #2 has profile.params.vip true; it must be a string, as Target sends parameters as text"],
       ];
       for (const [json, problem] of cases) {
         const path = file("shape.json", json);
