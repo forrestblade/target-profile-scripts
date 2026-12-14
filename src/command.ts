@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { lintAll, type Problem } from "./lint.js";
-import { loadScripts } from "./load.js";
+import { loadScript } from "./load.js";
 import { type RequestInput, VM_TIMEOUT_MAX_MS as MAX_TIMEOUT_MS } from "./run.js";
 import { simulate, type Simulation } from "./simulate.js";
 
@@ -38,11 +38,13 @@ function version(): string {
 }
 
 function readScripts(files: string[]) {
-  try {
-    return loadScripts(files);
-  } catch (err) {
-    throw new InputError(`cannot read script: ${(err as Error).message}`);
-  }
+  return files.map((file) => {
+    try {
+      return loadScript(file);
+    } catch (err) {
+      throw new InputError(`cannot read script ${file}: ${(err as Error).message}`);
+    }
+  });
 }
 
 function readRequests(file: string): RequestInput[] {
@@ -50,7 +52,7 @@ function readRequests(file: string): RequestInput[] {
   try {
     text = readFileSync(file, "utf8");
   } catch (err) {
-    throw new InputError(`cannot read requests: ${(err as Error).message}`);
+    throw new InputError(`cannot read requests ${file}: ${(err as Error).message}`);
   }
   let data: unknown;
   try {
@@ -128,7 +130,7 @@ function fmt(p: Problem): string {
 
 function cmdLint(files: string[], io: Output): number {
   if (files.length === 0) {
-    io.err(USAGE);
+    io.err(`tps: lint needs at least one script file\n${USAGE}`);
     return 2;
   }
   const scripts = readScripts(files);
@@ -150,7 +152,7 @@ function cmdLint(files: string[], io: Output): number {
 
 function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string, timeout?: string): number {
   if (files.length === 0 || !requestsFile) {
-    io.err(USAGE);
+    io.err(`tps: run needs ${files.length === 0 ? "at least one script file" : "--requests <file>"}\n${USAGE}`);
     return 2;
   }
   const profileLifetimeDays = lifetime === undefined ? undefined : Number(lifetime);
@@ -200,7 +202,7 @@ export function main(argv: string[], io: Output = consoleOutput): number {
       },
     });
   } catch (err) {
-    io.err(`${(err as Error).message}\n${USAGE}`);
+    io.err(`tps: ${(err as Error).message}\n${USAGE}`);
     return 2;
   }
   const { values, positionals } = parsed;
@@ -219,7 +221,8 @@ export function main(argv: string[], io: Output = consoleOutput): number {
     if (command === "run") return cmdRun(io, files, values.requests, values.json ?? false, values.table ?? false, values.lifetime, values.timeout);
   } catch (err) {
     if (err instanceof InputError) {
-      io.err(`tps: ${err.message}`);
+      // One line, even when Node's message has a line break in it (JSON.parse quotes the input).
+      io.err(`tps: ${err.message.replace(/\s*\n\s*/g, " ")}`);
       return 2;
     }
     throw err;
@@ -228,6 +231,6 @@ export function main(argv: string[], io: Output = consoleOutput): number {
     io.err(USAGE);
     return 2;
   }
-  io.err(`unknown command: ${command}\n${USAGE}`);
+  io.err(`tps: unknown command: ${command}\n${USAGE}`);
   return 2;
 }

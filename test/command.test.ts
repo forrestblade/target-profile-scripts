@@ -47,13 +47,15 @@ describe("main", () => {
 
   it("rejects unknown options and commands with exit 2", () => {
     expect(tps("--nope")).toMatchObject({ code: 2 });
-    expect(tps("--nope").stderr).toContain("Unknown option");
-    expect(tps("frobnicate").stderr).toContain("unknown command: frobnicate");
+    expect(tps("--nope").stderr).toMatch(/^tps: Unknown option '--nope'/);
+    expect(tps("frobnicate").stderr).toMatch(/^tps: unknown command: frobnicate\ntps: Adobe Target/);
   });
 
   describe("lint", () => {
-    it("needs at least one file", () => {
-      expect(tps("lint")).toMatchObject({ code: 2 });
+    it("needs at least one file and says so", () => {
+      const r = tps("lint");
+      expect(r.code).toBe(2);
+      expect(r.stderr).toMatch(/^tps: lint needs at least one script file\ntps: Adobe Target/);
     });
 
     it("reports ok scripts with their size and estimate", () => {
@@ -87,16 +89,27 @@ describe("main", () => {
     });
 
     it("reports a missing script in one line", () => {
-      const r = tps("lint", join(tmp, "missing.js"));
+      const missing = join(tmp, "missing.js");
+      const r = tps("lint", missing);
       expect(r.code).toBe(2);
-      expect(r.stderr).toMatch(/^tps: cannot read script: /);
+      expect(r.stderr).toMatch(new RegExp(`^tps: cannot read script ${missing}: ENOENT`));
+    });
+
+    it("names a folder given as a script", () => {
+      const r = tps("lint", visitCount, tmp);
+      expect(r.code).toBe(2);
+      expect(r.stderr).toBe(`tps: cannot read script ${tmp}: EISDIR: illegal operation on a directory, read`);
     });
   });
 
   describe("run", () => {
-    it("needs scripts and --requests", () => {
-      expect(tps("run", visitCount).code).toBe(2);
-      expect(tps("run", "--requests", requests).code).toBe(2);
+    it("needs scripts and --requests and says which is missing", () => {
+      const noRequests = tps("run", visitCount);
+      expect(noRequests.code).toBe(2);
+      expect(noRequests.stderr).toMatch(/^tps: run needs --requests <file>\ntps: Adobe Target/);
+      const noScripts = tps("run", "--requests", requests);
+      expect(noScripts.code).toBe(2);
+      expect(noScripts.stderr).toMatch(/^tps: run needs at least one script file\n/);
     });
 
     it("prints every request, every script result and the final attributes", () => {
@@ -226,9 +239,16 @@ describe("main", () => {
     });
 
     it("reports a requests file that is missing, not JSON or not an array", () => {
-      expect(tps("run", visitCount, "--requests", join(tmp, "none.json")).stderr).toMatch(/^tps: cannot read requests: /);
+      const none = join(tmp, "none.json");
+      expect(tps("run", visitCount, "--requests", none).stderr).toMatch(new RegExp(`^tps: cannot read requests ${none}: ENOENT`));
       const bad = file("bad.json", "[{");
       expect(tps("run", visitCount, "--requests", bad).stderr).toContain(`tps: ${bad} is not valid JSON: `);
+      // Node quotes the input around the mistake, line breaks included; the message stays one line.
+      const comma = file("comma.json", '[{"mbox": {"name": "a"}},\n]\n');
+      const r = tps("run", visitCount, "--requests", comma);
+      expect(r.code).toBe(2);
+      expect(r.stderr).toMatch(new RegExp(`^tps: ${comma} is not valid JSON: \\S`));
+      expect(r.stderr).not.toContain("\n");
       const obj = file("obj.json", "{}");
       expect(tps("run", visitCount, "--requests", obj)).toMatchObject({
         code: 2,
