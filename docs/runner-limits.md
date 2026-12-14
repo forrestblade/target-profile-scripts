@@ -23,6 +23,7 @@ Two small overruns remain:
 
 A script can throw anything, including a Proxy whose traps never return or an object whose `stack`, `message` or `code` getter never returns. The runner reads such a value only inside the script's context, under what is left of the budget:
 
+- The script's body is compiled on its own with `vm.compileFunction` and called by a random name, never pasted into the runner's code. A script that tries to close the runner's wrapper early, to hand the runner a value of its choosing, is a `SyntaxError`.
 - Every call into the context catches what the script threw there and hands it back as a value. When an exception leaves `vm.runInContext`, Node reads its `stack` after the time limit is over, so a `stack` getter that never returns hung the runner on Node 22.24, 24.24 and 26.15 alike.
 - On the runner's side a thrown value is checked only with `util.types.isProxy`, `instanceof` on a value that is not a Proxy, and an own data property `code` for a time-out. None of those runs script code.
 - The description is read by index, not by destructuring, so a replaced `Array.prototype[Symbol.iterator]` is never called, and the value sits on the global under a random name.
