@@ -45,6 +45,16 @@ if (sim.state.attributes.visitCount !== 2) throw new Error("expected visitCount 
 console.log("import ok");
 '
 
+# The README's library example as written, run in this project, with its two results checked.
+node --input-type=module -e '
+import { readFileSync, writeFileSync } from "node:fs";
+const block = /```js\n([\s\S]*?)```/.exec(readFileSync(process.argv[1], "utf8"))[1];
+writeFileSync("readme-example.mjs", block +
+  "\nif (sim.state.attributes.purchaseCount !== 2 || lint(purchaseCount.source).ok !== true) throw new Error(\"README example: wrong result\");\n");
+' "$root/README.md"
+node readme-example.mjs
+echo "readme example ok"
+
 cat > check.ts <<'TS'
 import { Journey, lint, type ProfileScript } from "target-profile-scripts";
 const script: ProfileScript = { name: "x", source: "return 1;" };

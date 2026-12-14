@@ -29,7 +29,7 @@ First release. Nothing was published before it, so everything is listed as added
 - Examples in the repository: `examples/requests.json` (two orders and a reload), `examples/journey.json` (one visitor over three sessions that exercises every script) and `examples/flawed.js` (a script that fails lint).
 - README with install, quick start, a transcript for every command and option that the tests run and compare, the lint rules with Adobe's reasons, and a list of what lint does not catch, backed by tests.
 - Package: ESM with typed `exports`, the `tps` binary and `./scripts/*` as an export path, for Node 22.12+, 24 or 26. It ships only `dist/`, `scripts/`, the README, the licence and `package.json`. `prepublishOnly` runs the typecheck, the tests and a clean build.
-- CI on Node 22, 24 and 26: typecheck, tests with v8 coverage and thresholds (statements 97%, branches 94%, functions 92%, lines 99%), a coverage table on the job page, lint of the shipped scripts, a check of what `npm pack` would ship, and a smoke test that installs the packed tarball into an empty project and runs the quick start, `tps`, the ESM import and the types.
+- CI on Node 22, 24 and 26: typecheck, tests with v8 coverage and thresholds (statements 97%, branches 94%, functions 92%, lines 99%), a coverage table on the job page, lint of the shipped scripts, a check of what `npm pack` would ship, and a smoke test that installs the packed tarball into an empty project and runs the quick start, `tps`, the ESM import, the README's library example and the types.
 
 [Unreleased]: https://github.com/forrestblade/target-profile-scripts/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/forrestblade/target-profile-scripts/releases/tag/v0.1.0

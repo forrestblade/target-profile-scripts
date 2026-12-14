@@ -259,7 +259,8 @@ Lint reads the source; it does not run it, and it does not know your data. A scr
 ```js
 import { Journey, loadScript, lint } from "target-profile-scripts"; // from a clone: "./dist/index.js"
 
-const purchaseCount = loadScript("scripts/purchaseCount.js");
+// From a clone: "scripts/purchaseCount.js". The path is read from the current folder.
+const purchaseCount = loadScript("node_modules/target-profile-scripts/scripts/purchaseCount.js");
 const sim = new Journey()
   .hit("orderConfirmPage", { params: { orderId: "A1" } })
   .hit("orderConfirmPage", { params: { orderId: "A1" } })   // reload
@@ -282,7 +283,7 @@ lint(purchaseCount.source).ok;      // true
     npm run build
     node dist/cli.js lint scripts/*.js
     node .github/scripts/pack-check.mjs   # fail if npm pack would ship more than dist, scripts, README and licence
-    .github/scripts/pack-smoke.sh         # pack, install into a temp project, run the quick start, import it
+    .github/scripts/pack-smoke.sh         # pack, install into a temp project, run the quick start and the library example
 
 CI runs all of these on Node 22, 24 and 26.
 
