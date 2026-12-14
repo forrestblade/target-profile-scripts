@@ -128,14 +128,14 @@ describe("main", () => {
       expect(r.stdout.split("\n").slice(0, 4)).toEqual([
         "#1 home  https://shop.example.com/?utm_campaign=spring",
         "   quiet -> \"seen\"",
-        "#2 orderConfirmPage  ",
+        "#2 orderConfirmPage",
         "   quiet -> (no change)",
       ]);
     });
 
     it("names a request without an mbox", () => {
       const r = tps("run", visitCount, "--requests", file("nombox.json", '[{ "user": { "isNewSession": true } }]'));
-      expect(r.stdout.split("\n")[0]).toBe("#1 (no mbox)  ");
+      expect(r.stdout.split("\n")[0]).toBe("#1 (no mbox)");
       const t = tps("run", visitCount, "--requests", file("nombox2.json", "[{}]"), "--table");
       expect(t.stdout).toContain("(no mbox)");
     });

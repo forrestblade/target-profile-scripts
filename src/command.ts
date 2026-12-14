@@ -173,7 +173,7 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
     for (const { step, result } of sim.errors) io.err(`#${step + 1} ${result.name}: ${result.error?.message}`);
   } else {
     sim.steps.forEach((step, i) => {
-      io.out(`#${i + 1} ${step.request.mbox?.name ?? "(no mbox)"}  ${step.request.page ?? ""}`);
+      io.out(`#${i + 1} ${step.request.mbox?.name ?? "(no mbox)"}${step.request.page ? `  ${step.request.page}` : ""}`);
       for (const r of step.results) {
         const v = r.error ? `ERROR ${r.error.message}` : r.value === undefined ? "(no change)" : JSON.stringify(r.value);
         io.out(`   ${r.name} -> ${v}`);
