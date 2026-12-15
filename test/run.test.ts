@@ -234,6 +234,14 @@ describe("runScript return values", () => {
     expect(state.attributes.bad).toBe("keep");
   }
 
+  it("refuses a string or array over Target's hard limit of 2,048 characters", () => {
+    const limit = /Target disables a script whose return value is over 2,048 characters/;
+    refused("return new Array(2050).join('x');", new RegExp(`${limit.source}; this one is 2,049$`));
+    refused("return [new Array(1025).join('x'), new Array(1026).join('y')];", /array's values together are 2,049$/);
+    expect(run("return new Array(2049).join('x');").result.value).toHaveLength(2048);
+    expect(run("return [new Array(1025).join('x'), new Array(1025).join('y')];").result.value).toHaveLength(2);
+  });
+
   it("refuses a value whose toJSON throws", () => {
     refused("return { toJSON: function () { throw new Error('nope'); } };", /nope/);
     refused("return [1, { toJSON: function () { throw 'plain'; } }];", /plain/);

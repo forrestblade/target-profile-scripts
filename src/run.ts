@@ -162,6 +162,7 @@ export function runScript(
     if (!error) {
       try {
         value = storable(returned, intrinsics[0], context, clock);
+        overLimit(value);
       } catch (e) {
         const cause = toError(e, context, clock);
         error = new Error(`returned value cannot be stored: ${cause.message}`, { cause });
@@ -469,6 +470,27 @@ function storable(value: unknown, stringify: unknown, context: vm.Context, clock
   }
   if (typeof json !== "string") throw new TypeError("its toJSON returned nothing that JSON can hold");
   return JSON.parse(json);
+}
+
+/** Adobe's limits page: a return value over 2,048 characters is a hard limit; Target disables the script. */
+const MAX_RETURN_CHARS = 2048;
+
+/**
+ * Throws for a stored value over Target's hard limit: a string by its length, an array
+ * by its values joined (a value that is not a string counts as its JSON). Adobe gives no
+ * limit for an object.
+ */
+function overLimit(value: unknown): void {
+  let size: number | undefined;
+  let what = "this one is";
+  if (typeof value === "string") size = value.length;
+  if (Array.isArray(value)) {
+    size = value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join("").length;
+    what = "the array's values together are";
+  }
+  if (size !== undefined && size > MAX_RETURN_CHARS) {
+    throw new RangeError(`Target disables a script whose return value is over 2,048 characters; ${what} ${String(size).replace(/\B(?=(\d{3})+$)/g, ",")}`);
+  }
 }
 
 // Reads name, message and stack of whatever a script threw, inside the script's
