@@ -40,6 +40,10 @@ const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts">
     good: "function f(n) { return n; } return f(3);",
   },
   "dependent-script": { bad: "return user.get('other') ? 1 : 0;", good: "return user.get('self') ? 1 : 0;" },
+  "param-fallback": {
+    bad: "return mbox.param('ids').split(',').length;",
+    good: "var ids = mbox.param('ids') || ''; return ids ? ids.split(',').length : 0;",
+  },
   console: { bad: "console.log(1); return 1;", good: "return 1;" },
   "no-return": { bad: "var x = 1;", good: "var x = 1; return x;" },
   "no-try-catch": { bad: "return 1;", good: wrap("return 1;") },
@@ -61,6 +65,20 @@ describe("lint rules", () => {
 
   it.each(Object.entries(cases))("%s stays quiet on the good case", (rule, { good }) => {
     expect(rules(good)).not.toContain(rule);
+  });
+
+  it("param-fallback covers every documented reader of a value that can be missing, and only a read straight off it", () => {
+    const readers = ["mbox.param", "page.param", "landing.param", "referrer.param", "profile.get", "profile.param", "profile.parameter", "user.get"];
+    for (const reader of readers) {
+      expect(rules(`return ${reader}('x').length;`), reader).toContain("param-fallback");
+      expect(rules(`return ${reader}('x')[0];`), reader).toContain("param-fallback");
+    }
+    for (const fine of ["return parseInt(mbox.param('x'), 10);", "return mbox.param('x') + 1;", "return (mbox.param('x') || '').length;", "return page.url.length;", "return other.param('x').length;"]) {
+      expect(rules(fine), fine).not.toContain("param-fallback");
+    }
+    const [problem] = lint("return mbox.param('ids').split(',');").problems.filter((p) => p.rule === "param-fallback");
+    expect(problem).toMatchObject({ line: 1, column: 8 });
+    expect(problem.message).toBe("Reads .split straight off mbox.param('ids'); Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first.");
   });
 
   it("errors fail the script and warnings do not", () => {

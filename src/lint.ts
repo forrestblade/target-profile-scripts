@@ -65,6 +65,7 @@ export const RULES = {
   "regex": { severity: "warning", basis: "Adobe: avoid regular expressions; even simple ones take many instructions." },
   "recursion": { severity: "warning", basis: "Adobe: avoid recursion." },
   "dependent-script": { severity: "warning", basis: "Adobe: execution order is not guaranteed, so do not read another script's result." },
+  "param-fallback": { severity: "warning", basis: "Adobe: copy a value to a local variable with a fallback to a blank string, and check it is not blank." },
   "console": { severity: "warning", basis: "Adobe: console.log outputs nothing because scripts run server-side." },
   "no-return": { severity: "warning", basis: "The return value becomes user.<name>; a script that never returns sets nothing." },
   "no-try-catch": { severity: "info", basis: "Adobe: if all fails, wrap the script in a try/catch." },
@@ -117,6 +118,32 @@ function isConstructorAccess(n: Node): boolean {
   if (n.type !== "MemberExpression") return false;
   const prop = n.property as Node;
   return n.computed ? prop.type === "Literal" && prop.value === "constructor" : prop.type === "Identifier" && prop.name === "constructor";
+}
+
+/**
+ * The readers whose value can be missing: the param readers, whose value for a missing
+ * name Adobe does not document (tps gives ""), and the getters documented to give null.
+ */
+const MAYBE_MISSING: Record<string, { methods: string[]; missing: string }> = {
+  mbox: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
+  page: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
+  landing: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
+  referrer: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
+  profile: { methods: ["get", "param", "parameter"], missing: "it is null when not set. Copy it to a variable with a fallback and check it first" },
+  user: { methods: ["get"], missing: "it is null when not set. Copy it to a variable with a fallback and check it first" },
+};
+
+/** For `x.y` or `x[y]` read straight off a call such as mbox.param('ids'), what that reader gives when the value is missing. */
+function readOffMaybeMissing(n: Node): string | undefined {
+  const call = n.object as Node;
+  if (call.type !== "CallExpression") return undefined;
+  const callee = call.callee as Node;
+  if (callee.type !== "MemberExpression" || callee.computed) return undefined;
+  const obj = callee.object as Node;
+  const method = (callee.property as Node).name as string;
+  if (obj.type !== "Identifier" || !Object.prototype.hasOwnProperty.call(MAYBE_MISSING, obj.name as string)) return undefined;
+  const reader = MAYBE_MISSING[obj.name as string];
+  return reader.methods.includes(method) ? reader.missing : undefined;
 }
 
 function walk(node: unknown, visit: (n: Node, parent: Node | null) => void, parent: Node | null = null): void {
@@ -391,6 +418,18 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
         // and on a runner that hands scripts its own objects, the way out to the host.
         if (isConstructorAccess(n) && isConstructorAccess(n.object as Node)) {
           push({ rule: "forbidden-global", severity: "error", message: "constructor.constructor reaches Function without naming it; this lint policy disallows dynamic code.", ...loc(n, source) });
+        }
+        const missing = readOffMaybeMissing(n);
+        if (missing) {
+          const call = n.object as Node;
+          const prop = n.property as Node;
+          const what = n.computed ? "an index" : `.${prop.name as string}`;
+          push({
+            rule: "param-fallback",
+            severity: "warning",
+            message: `Reads ${what} straight off ${source.slice(call.start, call.end)}; ${missing}.`,
+            ...loc(n, source),
+          });
         }
         break;
       }
