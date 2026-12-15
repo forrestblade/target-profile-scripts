@@ -8,7 +8,7 @@ import { lint, lintAll, LIMITS, RULES, type RuleId } from "../src/lint.js";
 const wrap = (body: string) => `try {\n${body}\n} catch (e) {\n  return;\n}`;
 const calls = (n: number) => Array.from({ length: n }, (_, i) => `var a${i} = mbox.param('p${i}');`).join("\n");
 
-const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts" | "max-name-length">, { bad: string; good: string }> = {
+const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts" | "max-name-length" | "recs-attribute-prefix">, { bad: string; good: string }> = {
   "es5-syntax": { bad: "let x = 1; return x;", good: "var x = 1; return x;" },
   "undefined-variable": {
     bad: "return visits + 1;",
@@ -53,7 +53,7 @@ const rules = (src: string) => lint(src, { name: "self", otherScriptNames: ["sel
 
 describe("lint rules", () => {
   it("has a case for every rule", () => {
-    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts", "max-name-length"].sort();
+    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts", "max-name-length", "recs-attribute-prefix"].sort();
     expect(covered).toEqual(Object.keys(RULES).sort());
   });
 
@@ -93,6 +93,23 @@ describe("lint rules", () => {
     });
     // Also when the source does not parse.
     expect(lint("let x", { name: "n".repeat(51) }).problems.map((p) => p.rule)).toEqual(["max-name-length", "es5-syntax"]);
+  });
+
+  it("recs-attribute-prefix warns on a name that misspells Recommendations' recsAttribute prefix", () => {
+    const named = (name: string) => lint("var r = mbox.param('r') || ''; return r;", { name }).problems.filter((p) => p.rule === "recs-attribute-prefix");
+    for (const near of ["recsattributeRegion", "RecsAttributeRegion", "RECSATTRIBUTE_TIER", "recs_attribute_region", "recs-attribute-region", "recAttributeRegion", "recsattributeregion"]) {
+      expect(named(near), near).toHaveLength(1);
+    }
+    for (const fine of ["recsAttributeRegion", "recsAttributeLoyaltyTier", "regionBucket", "recentVisits", "records", "attributeRegion"]) {
+      expect(named(fine), fine).toEqual([]);
+    }
+    expect(named("recs_attribute_region")[0]).toEqual({
+      rule: "recs-attribute-prefix",
+      severity: RULES["recs-attribute-prefix"].severity,
+      message: "Script name recs_attribute_region looks meant for Recommendations' profile attribute algorithms; Adobe says the name must begin with recsAttribute, spelled exactly so (recsAttributeRegion becomes user.recsAttributeRegion).",
+    });
+    // A warning: the script still runs, it just does not reach the Recommendations drop-down.
+    expect(lint("var r = 1; return r;", { name: "recsattributeRegion" }).ok).toBe(true);
   });
 
   it("errors fail the script and warnings do not", () => {

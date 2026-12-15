@@ -53,6 +53,15 @@ export const LIMITS = {
   maxNameLength: 50,
 } as const;
 
+/**
+ * Most Viewed by Profile Attribute and Top Sellers by Profile Attribute read a profile script
+ * only if its name begins with this prefix (stored as user.recsAttribute<Name>):
+ * https://github.com/AdobeDocs/target.en/blob/main/help/main/c-recommendations/c-algorithms/base-the-recommendation-on-a-recommendation-key.md
+ * Adobe spells it one way only; a name that looks like a try at it in another spelling is flagged.
+ */
+const RECS_PREFIX = "recsAttribute";
+const RECS_NEAR_MISS = /^recs?[_-]?attribute/i;
+
 /** Every rule the linter reports, with its default severity and the source of the rule. */
 export const RULES = {
   "es5-syntax": { severity: "error", basis: "Target runs scripts in Rhino; only ES5 parses." },
@@ -60,6 +69,7 @@ export const RULES = {
   "forbidden-global": { severity: "error", basis: "Scripts run server-side; browser, Node and dynamic-code APIs are not there." },
   "regex-dot-star": { severity: "error", basis: "Adobe: a leading .* can interrupt the script on input of a few hundred characters." },
   "max-name-length": { severity: "error", basis: "Adobe's limits page: script names have a hard limit of 50 characters." },
+  "recs-attribute-prefix": { severity: "warning", basis: "Adobe: a script for Recommendations' profile attribute algorithms must be named with the recsAttribute prefix." },
   "max-length": { severity: "warning", basis: "Adobe: do not exceed 1,300 characters." },
   "loop-iterations": { severity: "warning", basis: "Adobe: do not exceed 50 loop iterations in a script." },
   "open-ended-loop": { severity: "warning", basis: "Adobe: use limited for loops instead of open-ended for or while loops." },
@@ -341,6 +351,13 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
 
   if (name.length > LIMITS.maxNameLength) {
     push({ rule: "max-name-length", severity: "error", message: `Script name is ${name.length} characters; Target allows at most ${LIMITS.maxNameLength}.` });
+  }
+  if (RECS_NEAR_MISS.test(name) && !name.startsWith(RECS_PREFIX)) {
+    push({
+      rule: "recs-attribute-prefix",
+      severity: "warning",
+      message: `Script name ${name} looks meant for Recommendations' profile attribute algorithms; Adobe says the name must begin with ${RECS_PREFIX}, spelled exactly so (${RECS_PREFIX}Region becomes user.${RECS_PREFIX}Region).`,
+    });
   }
   if (source.length > maxLength) {
     push({
