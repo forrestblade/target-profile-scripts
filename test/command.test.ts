@@ -210,6 +210,11 @@ describe("main", () => {
       expect(JSON.parse(r.stdout)).toEqual({ purchaseCount: 2 });
     });
 
+    it("refuses --json with --table instead of dropping one", () => {
+      const r = tps("run", visitCount, "--requests", requests, "--json", "--table");
+      expect(r).toMatchObject({ code: 2, stdout: "", stderr: "tps: choose --json or --table, not both" });
+    });
+
     it("checks --lifetime", () => {
       for (const bad of ["0", "-3", "soon"]) {
         const r = tps("run", visitCount, "--requests", requests, `--lifetime=${bad}`);

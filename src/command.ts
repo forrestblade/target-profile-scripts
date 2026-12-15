@@ -155,6 +155,7 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
     io.err(`tps: run needs ${files.length === 0 ? "at least one script file" : "--requests <file>"}\n${USAGE}`);
     return 2;
   }
+  if (json && asTable) throw new InputError("choose --json or --table, not both");
   const profileLifetimeDays = lifetime === undefined ? undefined : Number(lifetime);
   if (profileLifetimeDays !== undefined && !(profileLifetimeDays > 0)) {
     throw new InputError(`--lifetime needs a number of days above 0, got ${lifetime}`);
