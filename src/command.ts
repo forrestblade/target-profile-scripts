@@ -109,9 +109,14 @@ function requestProblem(request: unknown): string | undefined {
   return undefined;
 }
 
+/** A stored value as JSON, except NaN and ±Infinity, which JSON would print as null. */
+function shown(v: unknown): string {
+  return typeof v === "number" && !Number.isFinite(v) ? String(v) : JSON.stringify(v);
+}
+
 /** One row per request, one column per script, showing user.* after that request. */
 function table(sim: Simulation, names: string[]): string {
-  const cell = (v: unknown) => (v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v));
+  const cell = (v: unknown) => (v === undefined ? "" : typeof v === "string" ? v : shown(v));
   const header = ["#", "mbox", ...names];
   const rows = sim.steps.map((step, i) => [
     String(i + 1),
@@ -174,17 +179,23 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
   const sim = simulate(scripts, requests, { profileLifetimeDays, timeoutMs });
   if (json || asTable) {
     io.out(json ? JSON.stringify(sim.state.attributes, null, 2) : table(sim, scripts.map((s) => s.name)));
+    if (json) {
+      for (const [name, v] of Object.entries(sim.state.attributes)) {
+        if (typeof v === "number" && !Number.isFinite(v)) io.err(`user.${name} is ${v}, which JSON shows as null`);
+      }
+    }
     // stdout stays machine-readable; what went wrong goes to stderr, one line each.
     for (const { step, result } of sim.errors) io.err(`#${step + 1} ${result.name}: ${result.error?.message}`);
   } else {
     sim.steps.forEach((step, i) => {
       io.out(`#${i + 1} ${step.request.mbox?.name ?? "(no mbox)"}${step.request.page ? `  ${step.request.page}` : ""}`);
       for (const r of step.results) {
-        const v = r.error ? `ERROR ${r.error.message}` : r.value === undefined ? "(no change)" : JSON.stringify(r.value);
+        const v = r.error ? `ERROR ${r.error.message}` : r.value === undefined ? "(no change)" : shown(r.value);
         io.out(`   ${r.name} -> ${v}`);
       }
     });
-    io.out(`final user.*: ${JSON.stringify(sim.state.attributes)}`);
+    const attributes = Object.entries(sim.state.attributes).map(([name, v]) => `${JSON.stringify(name)}:${shown(v)}`);
+    io.out(`final user.*: {${attributes.join(",")}}`);
   }
   return sim.errors.length ? 1 : 0;
 }

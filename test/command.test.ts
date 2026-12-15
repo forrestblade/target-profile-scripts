@@ -181,6 +181,21 @@ describe("main", () => {
       expect(lines[3]).toContain('{"n":1}');
     });
 
+    it("prints NaN and Infinity as stored, not as JSON's null", () => {
+      const odd = file("odd.js", "if (mbox.name == 'a') { return 0 / 0; }\nif (mbox.name == 'b') { return 1 / 0; }\nreturn -1 / 0;\n");
+      const steps = file("abc.json", '[{"mbox":{"name":"a"}},{"mbox":{"name":"b"}},{"mbox":{"name":"c"}}]');
+      const plain = tps("run", odd, "--requests", steps);
+      expect(plain.code).toBe(0);
+      expect(plain.stdout.split("\n")).toEqual(["#1 a", "   odd -> NaN", "#2 b", "   odd -> Infinity", "#3 c", "   odd -> -Infinity", 'final user.*: {"odd":-Infinity}']);
+      const table = tps("run", odd, "--requests", steps, "--table");
+      expect(table.stdout.split("\n").slice(2).map((l) => l.split(/\s+/).at(-1))).toEqual(["NaN", "Infinity", "-Infinity"]);
+      // JSON has no NaN or Infinity: stdout stays JSON and stderr says what null stands for.
+      const json = tps("run", odd, "--requests", steps, "--json");
+      expect(json.code).toBe(0);
+      expect(JSON.parse(json.stdout)).toEqual({ odd: null });
+      expect(json.stderr).toBe("user.odd is -Infinity, which JSON shows as null");
+    });
+
     it("reports a return value that cannot be stored instead of crashing, in every output mode", () => {
       const bad = file("badjson.js", "return { toJSON: function () { throw new Error('nope'); } };\n");
       const hang = file("hang.js", "return { get x() { for (;;) {} } };\n");
