@@ -195,6 +195,28 @@ describe("runScript on a script that tampers with what the runner uses to descri
   });
 });
 
+describe("runScript on a script that pins the runner's slots on its global", () => {
+  // The body's own slot and storable's two are on the global while the script runs.
+  const pinAll = "Object.keys(globalThis).filter(function (n) { return n.indexOf('__tps_') === 0; }).forEach(function (k) { Object.defineProperty(globalThis, k, { configurable: false }); });";
+
+  it("keeps the result of a script that pins the slot holding its body", () => {
+    const r = runScript({ name: "pin", source: `${pinAll} return 'kept';` }, {}, createVisitorState(), roomy);
+    expect(r.error).toBeUndefined();
+    expect(r.value).toBe("kept");
+  });
+
+  it("reports a time-out, not the runner's delete, when a script pins its slot and loops", () => {
+    const r = runScript({ name: "pin", source: `${pinAll} for (;;) {}` }, {}, createVisitorState(), { timeoutMs: 50 });
+    expect(r.error?.message).toBe("Script execution timed out after 50ms");
+  });
+
+  it("stores the value when its toJSON pins the slots that hold it", () => {
+    const r = runScript({ name: "pin", source: `return { a: 1, toJSON: function () { ${pinAll} return { a: 1 }; } };` }, {}, createVisitorState(), roomy);
+    expect(r.error).toBeUndefined();
+    expect(r.value).toEqual({ a: 1 });
+  });
+});
+
 describe("runScript return values", () => {
   // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 300 ms.
   const run = (source: string, timeoutMs = 2_000) => {

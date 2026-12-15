@@ -207,7 +207,7 @@ function runBody(script: ProfileScript, request: RequestInput, sandbox: Sandbox,
   try {
     return inContext(`${slot}()`, context, clock);
   } finally {
-    delete context[slot];
+    forget(context, slot);
   }
 }
 
@@ -464,8 +464,8 @@ function storable(value: unknown, stringify: unknown, context: vm.Context, clock
     context[`${slot}v`] = value;
     json = inContext(`${slot}f(${slot}v)`, context, clock);
   } finally {
-    delete context[`${slot}f`];
-    delete context[`${slot}v`];
+    forget(context, `${slot}f`);
+    forget(context, `${slot}v`);
   }
   if (typeof json !== "string") throw new TypeError("its toJSON returned nothing that JSON can hold");
   return JSON.parse(json);
@@ -492,6 +492,19 @@ const DESCRIBE_THROWN = `(function (e) {
 })`;
 
 /**
+ * Takes one of the runner's slots off the script's global. The script can list the
+ * global, find the slot and make it permanent; then it stays, and the script keeps
+ * its own result or time-out instead of the runner's TypeError.
+ */
+function forget(context: vm.Context, slot: string): void {
+  try {
+    delete context[slot];
+  } catch {
+    // Pinned by the script: nothing of ours is lost by leaving it.
+  }
+}
+
+/**
  * Errors thrown by a script come from the sandbox's realm, so `instanceof Error`
  * is false for them; copy name, message and stack instead of stringifying in
  * this realm. Errors from this realm (the time limit) pass through.
@@ -507,11 +520,7 @@ function toError(e: unknown, context: vm.Context, clock: Budget): Error {
   } catch {
     // The budget ran out before or while describing it; fall through to the generic message.
   } finally {
-    try {
-      delete context[slot];
-    } catch {
-      // A getter of the thrown value can find the slot on the global and make it permanent.
-    }
+    forget(context, slot);
   }
   // Index reads only: the array is the script context's, and destructuring would run its
   // Array.prototype[Symbol.iterator], which the script can replace.
