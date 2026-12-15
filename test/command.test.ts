@@ -181,6 +181,14 @@ describe("main", () => {
       expect(lines[3]).toContain('{"n":1}');
     });
 
+    it("refuses a script whose name is over Target's 50 characters, as input", () => {
+      const long = file(`${"n".repeat(51)}.js`, "return 1;\n");
+      const r = tps("run", long, "--requests", requests);
+      expect(r).toMatchObject({ code: 2, stdout: "" });
+      expect(r.stderr).toBe(`tps: script name ${"n".repeat(51)} is 51 characters; Target allows at most 50`);
+      expect(tps("run", file(`${"n".repeat(50)}.js`, "return 1;\n"), "--requests", requests).code).toBe(0);
+    });
+
     it("prints NaN and Infinity as stored, not as JSON's null", () => {
       const odd = file("odd.js", "if (mbox.name == 'a') { return 0 / 0; }\nif (mbox.name == 'b') { return 1 / 0; }\nreturn -1 / 0;\n");
       const steps = file("abc.json", '[{"mbox":{"name":"a"}},{"mbox":{"name":"b"}},{"mbox":{"name":"c"}}]');

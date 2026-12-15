@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { lintAll, type Problem } from "./lint.js";
+import { LIMITS, lintAll, type Problem } from "./lint.js";
 import { loadScript } from "./load.js";
 import { type RequestInput, VM_TIMEOUT_MAX_MS as MAX_TIMEOUT_MS } from "./run.js";
 import { simulate, type Simulation } from "./simulate.js";
@@ -172,6 +172,7 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
   }
   const scripts = readScripts(files);
   scripts.forEach((s, i) => {
+    if (s.name.length > LIMITS.maxNameLength) throw new InputError(`script name ${s.name} is ${s.name.length} characters; Target allows at most ${LIMITS.maxNameLength}`);
     const j = scripts.findIndex((t) => t.name === s.name);
     if (j < i) throw new InputError(`two scripts are named ${s.name} (${files[j]} and ${files[i]}); Target needs a different name for each`);
   });

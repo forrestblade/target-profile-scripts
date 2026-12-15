@@ -194,7 +194,7 @@ $ tps --version
 0.1.0
 ```
 
-A missing file, a requests file that is not a JSON array or holds a request of the wrong shape (`null`, `"mbox": "home"` where an object belongs, or a number as a param value), a bad `--lifetime` or `--timeout`, `--json` with `--table`, two scripts with the same file name, a missing script or `--requests`, an unknown option or command prints one line starting `tps:` (plus the usage for the last three) and exits 2:
+A missing file, a requests file that is not a JSON array or holds a request of the wrong shape (`null`, `"mbox": "home"` where an object belongs, or a number as a param value), a bad `--lifetime` or `--timeout`, `--json` with `--table`, two scripts with the same file name, a script name over 50 characters, a missing script or `--requests`, an unknown option or command prints one line starting `tps:` (plus the usage for the last three) and exits 2:
 
 ```console
 $ tps run scripts/visitCount.js --requests package.json
