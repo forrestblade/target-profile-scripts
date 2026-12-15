@@ -159,7 +159,7 @@ function cmdLint(files: string[], io: Output): number {
     io.out(`all ${scripts.length} scripts  ~${account.totalEstimatedInstructions} instructions per mbox call`);
     for (const p of account.problems) io.out(fmt(p));
   }
-  return failed ? 1 : 0;
+  return failed || !account.ok ? 1 : 0;
 }
 
 function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string, timeout?: string): number {

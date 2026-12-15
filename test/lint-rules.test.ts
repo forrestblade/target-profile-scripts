@@ -8,7 +8,7 @@ import { lint, lintAll, LIMITS, RULES, type RuleId } from "../src/lint.js";
 const wrap = (body: string) => `try {\n${body}\n} catch (e) {\n  return;\n}`;
 const calls = (n: number) => Array.from({ length: n }, (_, i) => `var a${i} = mbox.param('p${i}');`).join("\n");
 
-const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts" | "max-name-length" | "recs-prefix">, { bad: string; good: string }> = {
+const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts" | "duplicate-name" | "max-name-length" | "recs-prefix">, { bad: string; good: string }> = {
   "es5-syntax": { bad: "let x = 1; return x;", good: "var x = 1; return x;" },
   "undefined-variable": {
     bad: "return visits + 1;",
@@ -53,7 +53,7 @@ const rules = (src: string) => lint(src, { name: "self", otherScriptNames: ["sel
 
 describe("lint rules", () => {
   it("has a case for every rule", () => {
-    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts", "max-name-length", "recs-prefix"].sort();
+    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts", "duplicate-name", "max-name-length", "recs-prefix"].sort();
     expect(covered).toEqual(Object.keys(RULES).sort());
   });
 
@@ -167,6 +167,18 @@ describe("account limits", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, source: "return 1;" }));
     expect(lintAll(many(300)).problems.map((p) => p.rule)).not.toContain("max-active-scripts");
     expect(lintAll(many(301)).problems).toContainEqual(expect.objectContaining({ rule: "max-active-scripts", severity: "warning" }));
+  });
+
+  it("duplicate-name is an error for each name two or more scripts share", () => {
+    const a = { name: "a", source: "return 1;" };
+    expect(lintAll([a, { name: "b", source: "return 1;" }]).problems.map((p) => p.rule)).not.toContain("duplicate-name");
+    const twice = lintAll([a, { name: "b", source: "return 2;" }, a, { name: "b", source: "return 3;" }, a]);
+    expect(twice.problems.filter((p) => p.rule === "duplicate-name")).toEqual([
+      { rule: "duplicate-name", severity: "error", message: "3 scripts are named a; Target needs a different name for each, since each sets user.<name>." },
+      { rule: "duplicate-name", severity: "error", message: "2 scripts are named b; Target needs a different name for each, since each sets user.<name>." },
+    ]);
+    expect(twice.scripts.every((r) => r.ok)).toBe(true);
+    expect(twice.ok).toBe(false);
   });
 
   it("is not ok when any one script has an error", () => {

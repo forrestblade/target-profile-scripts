@@ -83,6 +83,7 @@ export const RULES = {
   "no-try-catch": { severity: "info", basis: "Adobe: if all fails, wrap the script in a try/catch." },
   "total-instructions": { severity: "warning", basis: "Adobe recommends fewer than 5,000 instructions across all scripts." },
   "max-active-scripts": { severity: "warning", basis: "Adobe: active profile scripts should not exceed 300." },
+  "duplicate-name": { severity: "error", basis: "A script's return value becomes user.<name>; two scripts with one name would set the same attribute." },
 } as const satisfies Record<string, { severity: Severity; basis: string }>;
 
 export type RuleId = keyof typeof RULES;
@@ -545,7 +546,7 @@ export interface AccountLintResult {
   /** Problems that come from the scripts together, not from one script. */
   problems: Problem[];
   totalEstimatedInstructions: number;
-  /** True when no script has an error. */
+  /** True when no script has an error and no account-wide problem is an error. */
   ok: boolean;
 }
 
@@ -580,5 +581,17 @@ export function lintAll(scripts: { name: string; source: string }[], options: Ac
       message: `${scripts.length} active scripts; Adobe says not to exceed ${maxScripts}.`,
     });
   }
-  return { scripts: results, problems, totalEstimatedInstructions: total, ok: results.every((r) => r.ok) };
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  for (const [name, n] of counts) {
+    if (n > 1) {
+      problems.push({
+        rule: "duplicate-name",
+        severity: "error",
+        message: `${n} scripts are named ${name}; Target needs a different name for each, since each sets user.<name>.`,
+      });
+    }
+  }
+  const ok = results.every((r) => r.ok) && !problems.some((p) => p.severity === "error");
+  return { scripts: results, problems, totalEstimatedInstructions: total, ok };
 }

@@ -246,6 +246,7 @@ Each rule comes from Adobe's [profile script guidance](https://experienceleague.
 | `no-try-catch` | info | wrap the script in try/catch |
 | `total-instructions` | warning | fewer than 5,000 instructions across all scripts (`lintAll`, `tps lint` with several files) |
 | `max-active-scripts` | warning | no more than 300 active scripts |
+| `duplicate-name` | error | two scripts with one name (the file name without `.js`) would set the same `user.<name>`; `tps run` refuses them outright |
 
 The instruction count is an estimate: Adobe says it cannot be worked out by reading the code, and input size changes it.
 

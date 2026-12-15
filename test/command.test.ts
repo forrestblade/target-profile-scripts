@@ -112,10 +112,18 @@ describe("main", () => {
     });
 
     it("prints account-wide problems when there are too many scripts", () => {
-      const r = tps("lint", ...Array<string>(301).fill(visitCount));
+      const r = tps("lint", ...Array.from({ length: 301 }, (_, i) => file(`s${i}.js`, "return 1;\n")));
       expect(r.code).toBe(0);
       expect(r.stdout).toMatch(/^all 301 scripts {2}~\d+ instructions per mbox call$/m);
       expect(r.stdout).toMatch(/^ {2}warning max-active-scripts/m);
+    });
+
+    it("fails two scripts with the same name, as run refuses them", () => {
+      const other = file("visitCount.js", "return 5;\n");
+      const r = tps("lint", visitCount, other);
+      expect(r.code).toBe(1);
+      expect(r.stdout.match(/^ok {3}visitCount /gm)).toHaveLength(2);
+      expect(r.stdout).toMatch(/^all 2 scripts .*\n {2}error {3}duplicate-name {7}2 scripts are named visitCount; Target needs a different name for each/m);
     });
 
     it("reports a missing script in one line", () => {
