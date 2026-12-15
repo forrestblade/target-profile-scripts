@@ -240,7 +240,7 @@ Each rule comes from Adobe's [profile script guidance](https://experienceleague.
 | `regex` | warning | avoid regular expressions |
 | `recursion` | warning | avoid recursion |
 | `dependent-script` | warning | execution order is not guaranteed, so do not read another script's result |
-| `param-fallback` | warning | copy a value to a local variable with a fallback to a blank string and check it is not blank; flags a method call or property read straight off `mbox.param(...)`, `page.param(...)`, `user.get(...)` and the other readers of a value that can be missing |
+| `param-fallback` | warning | copy a value to a local variable with a fallback to a blank string and check it is not blank; flags a method call or property read straight off `mbox.param`, `page.param`, `landing.param`, `referrer.param`, `profile.get`, `profile.param`, `profile.parameter`, `user.get`, `user.getLocal` or `user.header`, each of which can give a missing value |
 | `console` | warning | `console.log` prints nothing server-side |
 | `no-return` | warning | the return value is what sets `user.<name>` |
 | `no-try-catch` | info | wrap the script in try/catch |
