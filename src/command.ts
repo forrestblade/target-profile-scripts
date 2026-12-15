@@ -166,6 +166,10 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
     throw new InputError(`--timeout needs a whole number of milliseconds from 1 to ${MAX_TIMEOUT_MS}, got ${timeout}`);
   }
   const scripts = readScripts(files);
+  scripts.forEach((s, i) => {
+    const j = scripts.findIndex((t) => t.name === s.name);
+    if (j < i) throw new InputError(`two scripts are named ${s.name} (${files[j]} and ${files[i]}); Target needs a different name for each`);
+  });
   const requests = readRequests(requestsFile);
   const sim = simulate(scripts, requests, { profileLifetimeDays, timeoutMs });
   if (json || asTable) {

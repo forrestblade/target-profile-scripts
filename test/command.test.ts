@@ -210,6 +210,13 @@ describe("main", () => {
       expect(JSON.parse(r.stdout)).toEqual({ purchaseCount: 2 });
     });
 
+    it("refuses two scripts with the same name, since one result would hide the other", () => {
+      const other = file("visitCount.js", "return 5;\n");
+      const r = tps("run", visitCount, other, "--requests", requests);
+      expect(r).toMatchObject({ code: 2, stdout: "" });
+      expect(r.stderr).toBe(`tps: two scripts are named visitCount (${visitCount} and ${other}); Target needs a different name for each`);
+    });
+
     it("refuses --json with --table instead of dropping one", () => {
       const r = tps("run", visitCount, "--requests", requests, "--json", "--table");
       expect(r).toMatchObject({ code: 2, stdout: "", stderr: "tps: choose --json or --table, not both" });
