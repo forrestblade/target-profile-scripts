@@ -204,6 +204,22 @@ describe("main", () => {
       expect(json.stderr).toBe("user.odd is -Infinity, which JSON shows as null");
     });
 
+    it("adds an info line for a value over Adobe's recommended 256 characters, without failing", () => {
+      const long = file("long.js", "return new Array(301).join('x');\n");
+      const one = file("one.json", '[{"mbox":{"name":"a"}}]');
+      const info = "info: Adobe recommends a return value of no more than 256 characters, for performance; this one is 300";
+      const plain = tps("run", long, "--requests", one);
+      expect(plain.code).toBe(0);
+      expect(plain.stdout.split("\n")).toEqual(["#1 a", `   long -> "${"x".repeat(300)}"`, `      ${info}`, `final user.*: {"long":"${"x".repeat(300)}"}`]);
+      // --json and --table keep stdout for data, so the note goes to stderr like an error, marked info.
+      for (const mode of ["--json", "--table"]) {
+        const r = tps("run", long, "--requests", one, mode);
+        expect(r.code, mode).toBe(0);
+        expect(r.stderr, mode).toBe(`#1 long: ${info}`);
+      }
+      expect(JSON.parse(tps("run", long, "--requests", one, "--json").stdout)).toEqual({ long: "x".repeat(300) });
+    });
+
     it("reports a return value that cannot be stored instead of crashing, in every output mode", () => {
       const bad = file("badjson.js", "return { toJSON: function () { throw new Error('nope'); } };\n");
       const hang = file("hang.js", "return { get x() { for (;;) {} } };\n");

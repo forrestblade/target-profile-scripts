@@ -46,6 +46,11 @@ export interface RunResult {
   /** What the script returned. `undefined` means it returned nothing and the attribute was left alone. */
   value: unknown;
   error?: Error;
+  /**
+   * Info about a value that was stored but goes past Adobe's advice: a string, or an
+   * array's values together, over the recommended 256 characters. Absent when there is none.
+   */
+  notes?: string[];
   durationMs: number;
 }
 
@@ -152,6 +157,7 @@ export function runScript(
   const promises = trackPromises();
   let error: Error | undefined;
   let value: unknown;
+  let note: string | undefined;
   try {
     let returned: unknown;
     try {
@@ -163,6 +169,7 @@ export function runScript(
       try {
         value = storable(returned, intrinsics[0], context, clock);
         overLimit(value);
+        note = overRecommended(value);
       } catch (e) {
         const cause = toError(e, context, clock);
         error = new Error(`returned value cannot be stored: ${cause.message}`, { cause });
@@ -183,7 +190,7 @@ export function runScript(
   if (value !== undefined) {
     state.attributes[script.name] = value;
   }
-  return { name: script.name, value, durationMs: clock.elapsed() };
+  return { name: script.name, value, ...(note ? { notes: [note] } : {}), durationMs: clock.elapsed() };
 }
 
 /** Puts the sandbox objects in the context, pins the clock if asked, then runs the body and returns what it returned. */
@@ -472,25 +479,46 @@ function storable(value: unknown, stringify: unknown, context: vm.Context, clock
   return JSON.parse(json);
 }
 
-/** Adobe's limits page: a return value over 2,048 characters is a hard limit; Target disables the script. */
+/**
+ * Adobe's limits page, "Script profile values":
+ * https://github.com/AdobeDocs/target.en/blob/main/help/main/r-troubleshooting-target/target-limits.md
+ * A return value over 2,048 characters is a hard limit (Target disables the script);
+ * no more than 256 is recommended "for performance reasons".
+ */
 const MAX_RETURN_CHARS = 2048;
+const RECOMMENDED_RETURN_CHARS = 256;
 
 /**
- * Throws for a stored value over Target's hard limit: a string by its length, an array
- * by its values joined (a value that is not a string counts as its JSON). Adobe gives no
- * limit for an object.
+ * The size Target measures a stored value by: a string by its length, an array by its
+ * values joined (a value that is not a string counts as its JSON). Adobe gives no limit
+ * for an object, so it has none.
  */
-function overLimit(value: unknown): void {
-  let size: number | undefined;
-  let what = "this one is";
-  if (typeof value === "string") size = value.length;
+function returnSize(value: unknown): { size: number; what: string } | undefined {
+  if (typeof value === "string") return { size: value.length, what: "this one is" };
   if (Array.isArray(value)) {
-    size = value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join("").length;
-    what = "the array's values together are";
+    const size = value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join("").length;
+    return { size, what: "the array's values together are" };
   }
-  if (size !== undefined && size > MAX_RETURN_CHARS) {
-    throw new RangeError(`Target disables a script whose return value is over 2,048 characters; ${what} ${String(size).replace(/\B(?=(\d{3})+$)/g, ",")}`);
+  return undefined;
+}
+
+const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+
+/** Throws for a stored value over Target's hard limit. */
+function overLimit(value: unknown): void {
+  const r = returnSize(value);
+  if (r && r.size > MAX_RETURN_CHARS) {
+    throw new RangeError(`Target disables a script whose return value is over 2,048 characters; ${r.what} ${thousands(r.size)}`);
   }
+}
+
+/** A note for a stored value over Adobe's recommended size, which Target still keeps. */
+function overRecommended(value: unknown): string | undefined {
+  const r = returnSize(value);
+  if (r && r.size > RECOMMENDED_RETURN_CHARS) {
+    return `Adobe recommends a return value of no more than 256 characters, for performance; ${r.what} ${thousands(r.size)}`;
+  }
+  return undefined;
 }
 
 // Reads name, message and stack of whatever a script threw, inside the script's

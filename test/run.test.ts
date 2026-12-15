@@ -242,6 +242,21 @@ describe("runScript return values", () => {
     expect(run("return [new Array(1025).join('x'), new Array(1025).join('y')];").result.value).toHaveLength(2);
   });
 
+  it("keeps a value over Adobe's recommended 256 characters and adds an info note", () => {
+    const note = "Adobe recommends a return value of no more than 256 characters, for performance;";
+    expect(run("return new Array(257).join('x');").result.notes).toBeUndefined();
+    expect(run("return ['a', 1];").result.notes).toBeUndefined();
+    const long = run("return new Array(258).join('x');");
+    expect(long.result.error).toBeUndefined();
+    expect(long.result.value).toHaveLength(257);
+    expect(long.state.attributes.bad).toHaveLength(257);
+    expect(long.result.notes).toEqual([`${note} this one is 257`]);
+    const array = run("return [new Array(129).join('x'), new Array(130).join('y')];");
+    expect(array.result.notes).toEqual([`${note} the array's values together are 257`]);
+    // Over 2,048 it is an error, not a note.
+    expect(run("return new Array(2050).join('x');").result.notes).toBeUndefined();
+  });
+
   it("refuses a value whose toJSON throws", () => {
     refused("return { toJSON: function () { throw new Error('nope'); } };", /nope/);
     refused("return [1, { toJSON: function () { throw 'plain'; } }];", /plain/);

@@ -186,13 +186,20 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
       }
     }
     // stdout stays machine-readable; what went wrong goes to stderr, one line each.
-    for (const { step, result } of sim.errors) io.err(`#${step + 1} ${result.name}: ${result.error?.message}`);
+    // Notes on stored values go there too, marked info, in request order.
+    sim.steps.forEach((step, i) => {
+      for (const r of step.results) {
+        if (r.error) io.err(`#${i + 1} ${r.name}: ${r.error.message}`);
+        for (const n of r.notes ?? []) io.err(`#${i + 1} ${r.name}: info: ${n}`);
+      }
+    });
   } else {
     sim.steps.forEach((step, i) => {
       io.out(`#${i + 1} ${step.request.mbox?.name ?? "(no mbox)"}${step.request.page ? `  ${step.request.page}` : ""}`);
       for (const r of step.results) {
         const v = r.error ? `ERROR ${r.error.message}` : r.value === undefined ? "(no change)" : shown(r.value);
         io.out(`   ${r.name} -> ${v}`);
+        for (const n of r.notes ?? []) io.out(`      info: ${n}`);
       }
     });
     const attributes = Object.entries(sim.state.attributes).map(([name, v]) => `${JSON.stringify(name)}:${shown(v)}`);
