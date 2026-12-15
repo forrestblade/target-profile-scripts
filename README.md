@@ -231,6 +231,7 @@ Each rule comes from Adobe's [profile script guidance](https://experienceleague.
 | `undefined-variable` | error | an undefined variable is the first reason Adobe gives for a disabled script |
 | `forbidden-global` | error | scripts run server-side, with no browser, Node or dynamic code (also flags `x.constructor.constructor`, which is `Function`) |
 | `regex-dot-star` | error | a leading `.*` can interrupt the script on a few hundred characters of input |
+| `max-name-length` | error | script names have a hard limit of 50 characters ([limits page](https://github.com/AdobeDocs/target.en/blob/main/help/main/r-troubleshooting-target/target-limits.md)); the name is the file name without `.js` |
 | `max-length` | warning | do not exceed 1,300 characters |
 | `loop-iterations` | warning | do not exceed 50 loop iterations per script; every pass of every loop counts, nested loops multiply |
 | `open-ended-loop` | warning | use limited `for` loops, not open-ended `for` or `while` |

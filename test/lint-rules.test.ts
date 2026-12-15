@@ -8,7 +8,7 @@ import { lint, lintAll, LIMITS, RULES, type RuleId } from "../src/lint.js";
 const wrap = (body: string) => `try {\n${body}\n} catch (e) {\n  return;\n}`;
 const calls = (n: number) => Array.from({ length: n }, (_, i) => `var a${i} = mbox.param('p${i}');`).join("\n");
 
-const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts">, { bad: string; good: string }> = {
+const cases: Record<Exclude<RuleId, "total-instructions" | "max-active-scripts" | "max-name-length">, { bad: string; good: string }> = {
   "es5-syntax": { bad: "let x = 1; return x;", good: "var x = 1; return x;" },
   "undefined-variable": {
     bad: "return visits + 1;",
@@ -53,7 +53,7 @@ const rules = (src: string) => lint(src, { name: "self", otherScriptNames: ["sel
 
 describe("lint rules", () => {
   it("has a case for every rule", () => {
-    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts"].sort();
+    const covered = [...Object.keys(cases), "total-instructions", "max-active-scripts", "max-name-length"].sort();
     expect(covered).toEqual(Object.keys(RULES).sort());
   });
 
@@ -79,6 +79,20 @@ describe("lint rules", () => {
     const [problem] = lint("return mbox.param('ids').split(',');").problems.filter((p) => p.rule === "param-fallback");
     expect(problem).toMatchObject({ line: 1, column: 8 });
     expect(problem.message).toBe("Reads .split straight off mbox.param('ids'); Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first.");
+  });
+
+  it("max-name-length fails a script whose name is over Target's hard limit of 50 characters", () => {
+    const at = lint("return 1;", { name: "n".repeat(LIMITS.maxNameLength) });
+    expect(at.problems.map((p) => p.rule)).not.toContain("max-name-length");
+    const over = lint("return 1;", { name: "n".repeat(LIMITS.maxNameLength + 1) });
+    expect(over.ok).toBe(false);
+    expect(over.problems.find((p) => p.rule === "max-name-length")).toEqual({
+      rule: "max-name-length",
+      severity: RULES["max-name-length"].severity,
+      message: "Script name is 51 characters; Target allows at most 50.",
+    });
+    // Also when the source does not parse.
+    expect(lint("let x", { name: "n".repeat(51) }).problems.map((p) => p.rule)).toEqual(["max-name-length", "es5-syntax"]);
   });
 
   it("errors fail the script and warnings do not", () => {

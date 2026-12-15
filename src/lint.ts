@@ -50,6 +50,7 @@ export const LIMITS = {
   callCost: 100,
   maxTotalInstructions: 5000,
   maxActiveScripts: 300,
+  maxNameLength: 50,
 } as const;
 
 /** Every rule the linter reports, with its default severity and the source of the rule. */
@@ -58,6 +59,7 @@ export const RULES = {
   "undefined-variable": { severity: "error", basis: "Adobe: an undefined variable reference is a typical reason Target disables a script." },
   "forbidden-global": { severity: "error", basis: "Scripts run server-side; browser, Node and dynamic-code APIs are not there." },
   "regex-dot-star": { severity: "error", basis: "Adobe: a leading .* can interrupt the script on input of a few hundred characters." },
+  "max-name-length": { severity: "error", basis: "Adobe's limits page: script names have a hard limit of 50 characters." },
   "max-length": { severity: "warning", basis: "Adobe: do not exceed 1,300 characters." },
   "loop-iterations": { severity: "warning", basis: "Adobe: do not exceed 50 loop iterations in a script." },
   "open-ended-loop": { severity: "warning", basis: "Adobe: use limited for loops instead of open-ended for or while loops." },
@@ -337,6 +339,9 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
   const stats: LintStats = { length: source.length, estimatedInstructions: 0, loops: 0, regexes: 0, calls: 0 };
   const push = (p: Problem) => problems.push(p);
 
+  if (name.length > LIMITS.maxNameLength) {
+    push({ rule: "max-name-length", severity: "error", message: `Script name is ${name.length} characters; Target allows at most ${LIMITS.maxNameLength}.` });
+  }
   if (source.length > maxLength) {
     push({
       rule: "max-length",
