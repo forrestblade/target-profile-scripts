@@ -69,7 +69,7 @@ export const RULES = {
   "forbidden-global": { severity: "error", basis: "Scripts run server-side; browser, Node and dynamic-code APIs are not there." },
   "regex-dot-star": { severity: "error", basis: "Adobe: a leading .* can interrupt the script on input of a few hundred characters." },
   "max-name-length": { severity: "error", basis: "Adobe's limits page: script names have a hard limit of 50 characters." },
-  "recs-attribute-prefix": { severity: "warning", basis: "Adobe: a script for Recommendations' profile attribute algorithms must be named with the recsAttribute prefix." },
+  "recs-prefix": { severity: "warning", basis: "Adobe: a script for Recommendations' profile attribute algorithms must be named with the recsAttribute prefix." },
   "max-length": { severity: "warning", basis: "Adobe: do not exceed 1,300 characters." },
   "loop-iterations": { severity: "warning", basis: "Adobe: do not exceed 50 loop iterations in a script." },
   "open-ended-loop": { severity: "warning", basis: "Adobe: use limited for loops instead of open-ended for or while loops." },
@@ -354,7 +354,7 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
   }
   if (RECS_NEAR_MISS.test(name) && !name.startsWith(RECS_PREFIX)) {
     push({
-      rule: "recs-attribute-prefix",
+      rule: "recs-prefix",
       severity: "warning",
       message: `Script name ${name} looks meant for Recommendations' profile attribute algorithms; Adobe says the name must begin with ${RECS_PREFIX}, spelled exactly so (${RECS_PREFIX}Region becomes user.${RECS_PREFIX}Region).`,
     });
