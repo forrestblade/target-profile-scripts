@@ -68,7 +68,7 @@ describe("lint rules", () => {
   });
 
   it("param-fallback covers every documented reader of a value that can be missing, and only a read straight off it", () => {
-    const readers = ["mbox.param", "page.param", "landing.param", "referrer.param", "profile.get", "profile.param", "profile.parameter", "user.get"];
+    const readers = ["mbox.param", "page.param", "landing.param", "referrer.param", "profile.get", "profile.param", "profile.parameter", "user.get", "user.getLocal", "user.header"];
     for (const reader of readers) {
       expect(rules(`return ${reader}('x').length;`), reader).toContain("param-fallback");
       expect(rules(`return ${reader}('x')[0];`), reader).toContain("param-fallback");
@@ -79,6 +79,17 @@ describe("lint rules", () => {
     const [problem] = lint("return mbox.param('ids').split(',');").problems.filter((p) => p.rule === "param-fallback");
     expect(problem).toMatchObject({ line: 1, column: 8 });
     expect(problem.message).toBe("Reads .split straight off mbox.param('ids'); Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first.");
+  });
+
+  it("param-fallback says why user.getLocal and user.header can be missing", () => {
+    const message = (src: string) => lint(src).problems.find((p) => p.rule === "param-fallback")?.message;
+    expect(message("return user.getLocal('last').length;")).toBe(
+      "Reads .length straight off user.getLocal('last'); it is missing until user.setLocal stores it, and Adobe's own example checks it first. Copy it to a variable with a fallback and check it first.",
+    );
+    expect(message("return user.header('referer').length;")).toBe(
+      "Reads .length straight off user.header('referer'); a request may not send that header, and Adobe does not document what Target gives for one it did not send. Copy it to a variable with a fallback to a blank string and check it first.",
+    );
+    expect(message("return user.headers.length;")).toBeUndefined();
   });
 
   it("max-name-length fails a script whose name is over Target's hard limit of 50 characters", () => {

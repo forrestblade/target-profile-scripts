@@ -133,20 +133,30 @@ function isConstructorAccess(n: Node): boolean {
   return n.computed ? prop.type === "Literal" && prop.value === "constructor" : prop.type === "Identifier" && prop.name === "constructor";
 }
 
+const PARAM_MISSING = "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first";
+const NULL_MISSING = "it is null when not set. Copy it to a variable with a fallback and check it first";
+
 /**
- * The readers whose value can be missing: the param readers, whose value for a missing
- * name Adobe does not document (tps gives ""), and the getters documented to give null.
+ * The readers whose value can be missing, each with why: the param readers, whose value for a
+ * missing name Adobe does not document (tps gives ""); the getters documented to give null;
+ * user.getLocal before user.setLocal has stored the value (Adobe's own user.recency example
+ * checks it); and user.header for a header the request did not send (tps gives null).
  */
-const MAYBE_MISSING: Record<string, { methods: string[]; missing: string }> = {
-  mbox: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
-  page: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
-  landing: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
-  referrer: { methods: ["param"], missing: "Adobe does not document what Target gives for a missing one. Copy it to a variable with a fallback to a blank string and check it first" },
-  profile: { methods: ["get", "param", "parameter"], missing: "it is null when not set. Copy it to a variable with a fallback and check it first" },
-  user: { methods: ["get"], missing: "it is null when not set. Copy it to a variable with a fallback and check it first" },
+const MAYBE_MISSING: Record<string, Record<string, string>> = {
+  mbox: { param: PARAM_MISSING },
+  page: { param: PARAM_MISSING },
+  landing: { param: PARAM_MISSING },
+  referrer: { param: PARAM_MISSING },
+  profile: { get: NULL_MISSING, param: NULL_MISSING, parameter: NULL_MISSING },
+  user: {
+    get: NULL_MISSING,
+    getLocal: "it is missing until user.setLocal stores it, and Adobe's own example checks it first. Copy it to a variable with a fallback and check it first",
+    header:
+      "a request may not send that header, and Adobe does not document what Target gives for one it did not send. Copy it to a variable with a fallback to a blank string and check it first",
+  },
 };
 
-/** For `x.y` or `x[y]` read straight off a call such as mbox.param('ids'), what that reader gives when the value is missing. */
+/** For `x.y` or `x[y]` read straight off a call such as mbox.param('ids'), why that reader's value can be missing. */
 function readOffMaybeMissing(n: Node): string | undefined {
   const call = n.object as Node;
   if (call.type !== "CallExpression") return undefined;
@@ -156,7 +166,7 @@ function readOffMaybeMissing(n: Node): string | undefined {
   const method = (callee.property as Node).name as string;
   if (obj.type !== "Identifier" || !Object.prototype.hasOwnProperty.call(MAYBE_MISSING, obj.name as string)) return undefined;
   const reader = MAYBE_MISSING[obj.name as string];
-  return reader.methods.includes(method) ? reader.missing : undefined;
+  return Object.prototype.hasOwnProperty.call(reader, method) ? reader[method] : undefined;
 }
 
 function walk(node: unknown, visit: (n: Node, parent: Node | null) => void, parent: Node | null = null): void {
