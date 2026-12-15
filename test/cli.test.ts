@@ -90,7 +90,7 @@ describe("CLI", () => {
   it("reports an unknown option with exit code 2", () => {
     const result = cli("lint", "--nope");
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("Unknown option");
+    expect(result.stderr).toMatch(/^tps: unknown option --/);
   });
 
   it("replays the multi-visit example through every script", () => {

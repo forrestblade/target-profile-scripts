@@ -184,6 +184,31 @@ function cmdRun(io: Output, files: string[], requestsFile: string | undefined, j
   return sim.errors.length ? 1 : 0;
 }
 
+const OPTIONS = ["--requests", "--json", "--table", "--lifetime", "--timeout", "--help", "--version"];
+
+/** parseArgs's message, shortened to what a person needs: the option, and the one they likely meant. */
+function optionProblem(err: Error & { code?: string }): string {
+  const name = /'(-[^'\s]*)/.exec(err.message)?.[1];
+  if (!name) return err.message;
+  if (err.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
+    const near = OPTIONS.find((o) => editDistance(o, name) <= 2);
+    return `unknown option ${name}${near ? ` (did you mean ${near}?)` : ""}`;
+  }
+  // "argument missing" at the end, "argument is ambiguous" when the next word is another option.
+  if (err.code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" && /argument (missing|is ambiguous)/.test(err.message)) return `${name} needs a value`;
+  return err.message.replace(/\s*\n\s*/g, " ");
+}
+
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
 /** Runs `tps` with these arguments and returns the exit code. */
 export function main(argv: string[], io: Output = consoleOutput): number {
   let parsed;
@@ -202,7 +227,7 @@ export function main(argv: string[], io: Output = consoleOutput): number {
       },
     });
   } catch (err) {
-    io.err(`tps: ${(err as Error).message}\n${USAGE}`);
+    io.err(`tps: ${optionProblem(err as Error & { code?: string })}\n${USAGE}`);
     return 2;
   }
   const { values, positionals } = parsed;

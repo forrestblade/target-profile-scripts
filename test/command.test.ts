@@ -47,7 +47,24 @@ describe("main", () => {
 
   it("rejects unknown options and commands with exit 2", () => {
     expect(tps("--nope")).toMatchObject({ code: 2 });
-    expect(tps("--nope").stderr).toMatch(/^tps: Unknown option '--nope'/);
+    expect(tps("--nope").stderr).toMatch(/^tps: unknown option --nope\ntps: Adobe Target/);
+  });
+
+  it("names a mistyped option and suggests the one it is close to", () => {
+    const r = tps("run", visitCount, "--request", requests);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/^tps: unknown option --request \(did you mean --requests\?\)\ntps: Adobe Target/);
+    expect(tps("run", visitCount, "--tabel").stderr).toMatch(/^tps: unknown option --tabel \(did you mean --table\?\)\n/);
+    expect(tps("run", visitCount, "-x").stderr).toMatch(/^tps: unknown option -x\n/);
+  });
+
+  it("says which option is missing its value", () => {
+    const r = tps("run", visitCount, "--requests");
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/^tps: --requests needs a value\ntps: Adobe Target/);
+    expect(tps("run", visitCount, "--requests", requests, "--timeout").stderr).toMatch(/^tps: --timeout needs a value\n/);
+    expect(main(["run", visitCount, "--requests"], { out: () => {}, err: (l) => expect(l).toMatch(/^tps: --requests needs a value\n/) })).toBe(2);
+    expect(tps("run", visitCount, "--json=yes").stderr).toMatch(/^tps: Option '--json' does not take an argument\ntps: Adobe Target/);
     expect(tps("frobnicate").stderr).toMatch(/^tps: unknown command: frobnicate\ntps: Adobe Target/);
   });
 
