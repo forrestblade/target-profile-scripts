@@ -78,7 +78,7 @@ describe("main", () => {
     expect(tps("run", visitCount, "--requests", requests, "--timeout", "--json").stderr).toMatch(/^tps: --timeout needs a value\n/);
     expect(tps("run", visitCount, "--timeout", "-5", "--requests").stderr).toMatch(/^tps: --requests needs a value\n/);
     // After `--` every word is a file name, even one that looks like an option.
-    expect(tps("run", "--requests", requests, "--", "--timeout", "-5").stderr).toMatch(/^tps: cannot read script --timeout: ENOENT/);
+    expect(tps("run", "--requests", requests, "--", "--timeout", "-5").stderr).toBe("tps: cannot read script --timeout: ENOENT: no such file or directory");
   });
 
   describe("lint", () => {
@@ -122,7 +122,8 @@ describe("main", () => {
       const missing = join(tmp, "missing.js");
       const r = tps("lint", missing);
       expect(r.code).toBe(2);
-      expect(r.stderr).toMatch(new RegExp(`^tps: cannot read script ${missing}: ENOENT`));
+      // Node's message ends with ", open '<path>'"; the path is named once.
+      expect(r.stderr).toBe(`tps: cannot read script ${missing}: ENOENT: no such file or directory`);
     });
 
     it("names a folder given as a script", () => {
@@ -321,7 +322,7 @@ describe("main", () => {
 
     it("reports a requests file that is missing, not JSON or not an array", () => {
       const none = join(tmp, "none.json");
-      expect(tps("run", visitCount, "--requests", none).stderr).toMatch(new RegExp(`^tps: cannot read requests ${none}: ENOENT`));
+      expect(tps("run", visitCount, "--requests", none).stderr).toBe(`tps: cannot read requests ${none}: ENOENT: no such file or directory`);
       const bad = file("bad.json", "[{");
       expect(tps("run", visitCount, "--requests", bad).stderr).toContain(`tps: ${bad} is not valid JSON: `);
       // Node quotes the input around the mistake, line breaks included; the message stays one line.

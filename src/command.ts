@@ -37,12 +37,19 @@ function version(): string {
   return pkg.version;
 }
 
+/** Node's file error without its closing ", open '<path>'", since the line already names the file. */
+function fileProblem(err: unknown): string {
+  const { message, syscall, path } = err as NodeJS.ErrnoException;
+  const tail = `, ${syscall} '${path}'`;
+  return syscall && path && message.endsWith(tail) ? message.slice(0, -tail.length) : message;
+}
+
 function readScripts(files: string[]) {
   return files.map((file) => {
     try {
       return loadScript(file);
     } catch (err) {
-      throw new InputError(`cannot read script ${file}: ${(err as Error).message}`);
+      throw new InputError(`cannot read script ${file}: ${fileProblem(err)}`);
     }
   });
 }
@@ -52,7 +59,7 @@ function readRequests(file: string): RequestInput[] {
   try {
     text = readFileSync(file, "utf8");
   } catch (err) {
-    throw new InputError(`cannot read requests ${file}: ${(err as Error).message}`);
+    throw new InputError(`cannot read requests ${file}: ${fileProblem(err)}`);
   }
   let data: unknown;
   try {
