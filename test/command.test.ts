@@ -68,6 +68,19 @@ describe("main", () => {
     expect(tps("frobnicate").stderr).toMatch(/^tps: unknown command: frobnicate\ntps: Adobe Target/);
   });
 
+  it("checks a negative number given after a space as the value it is", () => {
+    const r = tps("run", visitCount, "--requests", requests, "--timeout", "-5");
+    expect(r).toMatchObject({ code: 2, stdout: "" });
+    expect(r.stderr).toBe(`tps: --timeout needs a whole number of milliseconds from 1 to 4294967295, got -5`);
+    expect(tps("run", visitCount, "--requests", requests, "--lifetime", "-3").stderr).toBe("tps: --lifetime needs a number of days above 0, got -3");
+    expect(tps("run", visitCount, "--requests", requests, "--lifetime", "-.5").stderr).toBe("tps: --lifetime needs a number of days above 0, got -.5");
+    // A word that starts with a dash and is not a number is still an option left without its value.
+    expect(tps("run", visitCount, "--requests", requests, "--timeout", "--json").stderr).toMatch(/^tps: --timeout needs a value\n/);
+    expect(tps("run", visitCount, "--timeout", "-5", "--requests").stderr).toMatch(/^tps: --requests needs a value\n/);
+    // After `--` every word is a file name, even one that looks like an option.
+    expect(tps("run", "--requests", requests, "--", "--timeout", "-5").stderr).toMatch(/^tps: cannot read script --timeout: ENOENT/);
+  });
+
   describe("lint", () => {
     it("needs at least one file and says so", () => {
       const r = tps("lint");

@@ -233,12 +233,28 @@ function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
+/**
+ * parseArgs takes `--timeout -5` for an option with no value, since -5 looks like an option.
+ * A negative number cannot be one here, so it is joined to its option and checked as a value.
+ */
+function joinNegativeValues(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--") return [...out, ...argv.slice(i)];
+    if ((argv[i] === "--timeout" || argv[i] === "--lifetime") && /^-\.?[0-9]/.test(argv[i + 1] ?? "")) {
+      out.push(`${argv[i]}=${argv[i + 1]}`);
+      i += 1;
+    } else out.push(argv[i]);
+  }
+  return out;
+}
+
 /** Runs `tps` with these arguments and returns the exit code. */
 export function main(argv: string[], io: Output = consoleOutput): number {
   let parsed;
   try {
     parsed = parseArgs({
-      args: argv,
+      args: joinNegativeValues(argv),
       allowPositionals: true,
       options: {
         requests: { type: "string" },
