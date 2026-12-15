@@ -17,6 +17,12 @@ describe("createMbox", () => {
     expect(createMbox("x").param("missing")).toBe("");
   });
 
+  it("lets a script use a parameter the page did not send, as the README's lint limits say", () => {
+    const r = runScript({ name: "ids", source: "return mbox.param('ids').split(',').length;" }, { mbox: { name: "x" } }, createVisitorState(), roomy);
+    expect(r.error).toBeUndefined();
+    expect(r.value).toBe(1);
+  });
+
   it("does not leak prototype properties as params", () => {
     expect(createMbox("x", {}).param("constructor")).toBe("");
   });

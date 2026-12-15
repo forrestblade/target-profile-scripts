@@ -120,7 +120,7 @@ $ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests exam
 final user.*: {"purchaseCount":2,"lifetimeOrderValue":24.99}
 ```
 
-`--json` prints only the final `user.*` attributes. If a script threw, each error goes to stderr as `#<request> <script>: <message>`, as with `--table`, and the exit code is 1:
+`--json` prints only the final `user.*` attributes. JSON has no `NaN` or `Infinity`, so such a value shows as `null` there, with a line on stderr saying which (`user.<name> is NaN, which JSON shows as null`). If a script threw, each error goes to stderr as `#<request> <script>: <message>`, as with `--table`, and the exit code is 1:
 
 ```console
 $ tps run scripts/purchaseCount.js --requests examples/requests.json --json
@@ -216,6 +216,11 @@ $ echo $?
 | `crs` | Customer attributes for `crs.get(...)`, keyed `"<Datasource Name>.<Attribute name>"`. |
 | `now` | Fixed clock for `new Date()` in the script, milliseconds since the epoch. |
 
+Where Adobe's docs are silent, tps picks a behaviour and says so here:
+
+- A parameter the request does not have reads as `""`, from `mbox.param`, `page.param`, `landing.param` and `referrer.param`. Adobe's docs do not say what Target gives (an empty string, `null` or `undefined`), only that a script is disabled when it references an invalid value. Adobe's advice covers all three: copy the value to a local variable with a fallback to a blank string, `var ids = mbox.param('ids') || '';`, and check it is not blank before using it. `profile.get` and `user.get` give `null` for a missing name, as Adobe documents.
+- A script that returns `NaN` or `Infinity` keeps the number, and `tps run` prints it as `NaN` or `Infinity`. Adobe's docs do not say how Target stores it; Target's exported profile shows script values as text (`"1"`, `"44.0"`). Adobe's own `monetaryValue` example returns `NaN` when `orderTotal` is missing.
+
 ## Lint rules
 
 Each rule comes from Adobe's [profile script guidance](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters); `RULES` in `src/lint.ts` lists them with the reason. Errors fail `tps lint`; warnings and info do not.
@@ -245,7 +250,7 @@ The instruction count is an estimate: Adobe says it cannot be worked out by read
 
 Lint reads the source; it does not run it, and it does not know your data. A script with no lint errors can still be disabled or return the wrong thing in Target. `test/lint-limits.test.ts` holds one passing example of each of these, so the list stays true:
 
-- Runtime errors, such as reading a property of `null` or of a parameter the page did not send. Replay real requests with `tps run` to find them, and wrap scripts in try/catch (the `no-try-catch` rule).
+- Runtime errors, such as reading a property of `null`. Replay real requests with `tps run` to find them, and wrap scripts in try/catch (the `no-try-catch` rule). `tps run` does not find a read of a parameter the page did not send: tps gives `""` for it (see [Request format](#request-format)), so `mbox.param('ids').split(',')` runs.
 - Type mistakes. Mbox and profile parameters arrive as strings, so `mbox.param('orderTotal') + 1` concatenates.
 - Loop counts whose bound is not a literal. `for (var i = 0; i < a.length; i++)` gets an `open-ended-loop` warning, but its iterations are not counted towards the 50.
 - Slow regexes other than a leading `.*`. `/(a+)+b/` gets only the general `regex` warning.
