@@ -165,7 +165,7 @@ describe("runScript promise handling under the budget", () => {
     expect(r?.error?.message).toMatch(/^script "s" left 2 promises the runner could not handle/);
   });
 
-  it("gives a constructor getter that never returns only what is left of the budget", async () => {
+  it("gives a constructor getter that never returns what is left of the budget when that is over 250 ms", async () => {
     const source =
       "var t = Date.now(); while (Date.now() - t < 300) {}" +
       "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
