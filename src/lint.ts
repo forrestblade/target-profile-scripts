@@ -206,14 +206,18 @@ function simpleLoopIterations(forNode: Node): number | null {
   const test = forNode.test as Node | null;
   const update = forNode.update as Node | null;
   if (test?.type !== "BinaryExpression" || update?.type !== "UpdateExpression") return null;
-  // `var i = 0` or `i = 0` (counter declared earlier, common in ES5).
+  // `var i = 0` (beside other variables too: `var i = 0, n = 10`) or `i = 0`
+  // (counter declared earlier, common in ES5).
   let variable: Node;
   let start: Node | null;
+  let others: Node[] = [];
   if (init?.type === "VariableDeclaration") {
     const declarations = init.declarations as Node[];
-    if (declarations.length !== 1) return null;
-    variable = declarations[0].id as Node;
-    start = declarations[0].init as Node | null;
+    const testName = (test.left as Node).name;
+    const counter = declarations.find((d) => (d.id as Node).name === testName) ?? declarations[0];
+    variable = counter.id as Node;
+    start = counter.init as Node | null;
+    others = declarations.filter((d) => d !== counter);
   } else if (init?.type === "AssignmentExpression" && init.operator === "=") {
     variable = init.left as Node;
     start = init.right as Node;
@@ -231,8 +235,9 @@ function simpleLoopIterations(forNode: Node): number | null {
 
   let counterChanged = false;
   // Anything that writes the counter: i = .., i += .., i++, var i = .. (var does not
-  // make a new scope in ES5) and for (i in ..) / for (var i in ..).
-  walk(forNode.body, (n) => {
+  // make a new scope in ES5) and for (i in ..) / for (var i in ..), in the body or
+  // in the other declarators of the init (`var i = 0, n = i++` or `var i = 0, i = 9`).
+  walk([others, forNode.body], (n) => {
     let target: Node | null = null;
     if (n.type === "AssignmentExpression") target = n.left as Node;
     else if (n.type === "UpdateExpression") target = n.argument as Node;

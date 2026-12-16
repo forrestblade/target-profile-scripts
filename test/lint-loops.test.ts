@@ -23,6 +23,10 @@ describe("for loops lint cannot count", () => {
     ["a bound that is not a plain number", "for (var i = 0; i < ~-60; i++) {}"],
     ["a for-in in its body that reuses the counter", "for (var i = 0; i < 3; i++) { for (i in o) {} }"],
     ["a for-in var in its body that reuses the counter", "for (var i = 0; i < 3; i++) { for (var i in o) {} }"],
+    ["another declarator that moves the counter", "for (var i = 0, k = i++; i < 3; i++) {}"],
+    ["another declarator that assigns the counter", "for (var i = 0, k = (i = -100); i < 3; i++) {}"],
+    ["the counter declared twice", "for (var i = 0, i = -100; i < 3; i++) {}"],
+    ["the counter declared twice, the literal last", "for (var i = -100, i = 0; i < 3; i++) {}"],
   ])("calls a loop with %s open-ended, without throwing", (_, loop) => {
     expect(loops(loop).filter((p) => !p.startsWith("open-ended-loop: for-in"))).toEqual([openEnded]);
   });
@@ -42,8 +46,15 @@ describe("for loops lint counts", () => {
     ["a long loop that does not start at 0", "for (var i = 1; i < 200001; i++) {}", 200000],
     ["a long loop with <=", "for (var i = 0; i <= 200000; i++) {}", 200001],
     ["a long decreasing loop with >=", "for (var i = 200000; i >= 0; i--) {}", 200001],
+    ["a counter declared first beside another variable", "for (var i = 0, k = 10; i < 60; i++) {}", 60],
+    ["a counter declared last beside another variable", "for (var k = 10, i = 0; i < 60; i++) {}", 60],
+    ["a counter between variables without a start", "for (var k, i = 0, m; i < 60; i++) {}", 60],
   ])("counts %s", (_, loop, n) => {
     expect(loops(loop)).toEqual([count(n)]);
+  });
+
+  it("does not warn for a short loop that declares several variables", () => {
+    expect(loops("for (var i = 0, k = 10; i < 5; i++) {}")).toEqual([]);
   });
 
   it("warns once for one loop over the limit, not again for the script's total", () => {
