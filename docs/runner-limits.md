@@ -12,12 +12,15 @@ Values a script keeps with `user.setLocal` go back to it as they are, except obj
 
 ## Time
 
-Each run has one budget, `timeoutMs` (100 ms by default). Every call into the script's context gets what is left of it: the body with its promise jobs, reading the return value as JSON, and describing a thrown or rejected value. When it runs out the result is `Script execution timed out after <timeoutMs>ms`. The budget starts when the script's code starts: putting the sandbox objects in a fresh context is the runner's work and can be slow on a busy machine, so it does not count against the script.
+Each run has one budget, `timeoutMs` (100 ms by default), for the script's own code: the body with its promise jobs, reading the return value as JSON, and describing a thrown or rejected value each get what is left of it. When it runs out the result is `Script execution timed out after <timeoutMs>ms`. The budget starts when the script's code starts: putting the sandbox objects in a fresh context is the runner's work and can be slow on a busy machine, so it does not count against the script.
 
-Two small overruns remain:
+Small overruns remain:
 
 - V8 stops a script between steps, not inside one built-in call. `new Array(1e7).fill(1.5)` in a loop ran 174 ms on a 100 ms budget.
-- Handling promises the script left rejected still runs after the budget is spent, so they are marked handled even after a time-out: attaching the handlers and reading the reasons each get at least 250 ms. It takes microseconds; the 250 ms is room for a busy machine that pauses the process. Under load, 20 ms let 55 of 4,500 timed-out runs leak their rejection, and timed out 31 of 22,500 runs that had finished while it read their reasons; with 250 ms that was 0 of 4,500 and 0 of 18,000. Node also reports a time-out when the process was paused just after a step's work was done; the runner does not count that against the script. Only a getter the script hid on a promise's `constructor` or species can use it up (below).
+- Handling promises the script left rejected still runs after the budget is spent, so they are marked handled even after a time-out: attaching the handlers and reading the reasons each get at least 250 ms. It takes microseconds; the 250 ms is room for a busy machine that pauses the process. Under load, 20 ms let 55 of 4,500 timed-out runs leak their rejection, and timed out 31 of 22,500 runs that had finished while it read their reasons; with 250 ms that was 0 of 4,500 and 0 of 18,000. Node also reports a time-out when the process was paused just after a step's work was done; the runner does not count that against the script.
+- The 250 ms is not the script's. Script code runs in it only through a promise the script made non-extensible whose `constructor` or species lookup is a getter or queues a job of its own (below). When that happens and the run ends past its budget, it fails with `Script execution timed out after <timeoutMs>ms` and nothing is stored, even though the getter or job finished. A getter that never returns is cut off after the 250 ms.
+
+A heavily loaded machine can still time out a script that would finish: the budget is wall-clock time, and the process can be paused for longer than any margin (once 1,508 ms here). With 36 runners and 12 busy loops on 11 cores, at load 41 to 63, a one-line script at the default 100 ms timed out in 47 of 4,536 runs: 46 while its body ran, 1 while its promises were handled. Running it again clears it; `--timeout` gives a busy machine more room.
 
 ## Thrown values
 
