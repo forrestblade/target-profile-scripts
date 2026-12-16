@@ -191,7 +191,8 @@ describe("runScript promise handling under the budget", () => {
 
 describe("runScript on a promise it cannot mark handled", () => {
   // The family docs/runner-limits.md describes: a rejected promise the script made
-  // non-extensible, whose constructor or species lookup throws or gives no constructor.
+  // non-extensible or gave an own constructor that is not configurable, whose constructor or
+  // species lookup throws or gives no constructor.
   const getterThrows = "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { throw 0; } });";
   const cases: [string, string][] = [
     ["frozen, a constructor getter that throws", `var p = Promise.reject(1); Object.freeze(p); ${getterThrows}`],
@@ -203,6 +204,8 @@ describe("runScript on a promise it cannot mark handled", () => {
       "frozen, a species getter that throws",
       "var p = Promise.reject(1); Object.freeze(p); var C = {}; Object.defineProperty(C, Symbol.species, { get: function () { throw 0; } }); Promise.prototype.constructor = C;",
     ],
+    ["an own constructor that is a number and not configurable", "var p = Promise.reject(1); Object.defineProperty(p, 'constructor', { value: 5 });"],
+    ["an own constructor getter that throws and is not configurable", "var p = Promise.reject(1); Object.defineProperty(p, 'constructor', { get: function () { throw 0; } });"],
     ["frozen, a species that is not a constructor", "var p = Promise.reject(1); Object.freeze(p); var C = {}; C[Symbol.species] = 5; Promise.prototype.constructor = C;"],
   ];
 

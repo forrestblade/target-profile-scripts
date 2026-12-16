@@ -124,8 +124,8 @@ const FIXED_CLOCK_PRELUDE = `
  * queues run before this returns and count against its time budget. A promise
  * the script leaves rejected with nothing to handle it is reported as the run's
  * error, and does not reach the process as an unhandled rejection, except for a
- * promise the script made non-extensible whose constructor or species lookup throws,
- * never returns or gives no constructor; that run fails (docs/runner-limits.md).
+ * promise the script made non-extensible or gave an own constructor that is not configurable,
+ * whose constructor or species lookup throws, never returns or gives no constructor; that run fails (docs/runner-limits.md).
  *
  * Every object the script can reach is made inside its context, so no constructor
  * chain leads back to the host's Function and `process`. That closes the known path
@@ -395,8 +395,8 @@ function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, 
 }
 
 /**
- * The run's error when a promise could not be handled: the script made it non-extensible and
- * looking up its constructor or species failed. Whether it was rejected cannot be read without that lookup.
+ * The run's error when a promise could not be handled: the script made it non-extensible or gave it
+ * an own constructor that is not configurable, and looking up its constructor or species failed. Whether it was rejected cannot be read without that lookup.
  */
 function notHandled(name: string, count: number): Error {
   const what = count === 1 ? "a promise" : `${count} promises`;
