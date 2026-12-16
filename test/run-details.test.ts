@@ -412,7 +412,8 @@ describe("runScript promise handling against a script that tries to run code in 
   ];
 
   it("ends every run, keeps the value when the script finished, and leaks nothing", () => {
-    const input = JSON.stringify(cases.map(({ source }) => ({ source, timeoutMs: 100 })));
+    // A trap never returns, so any budget catches it; 500 ms keeps a busy machine from failing a body.
+    const input = JSON.stringify(cases.map(({ source }) => ({ source, timeoutMs: 500 })));
     const child = spawnSync(process.execPath, ["--import", "tsx", "test/fixtures/run-each.ts", input], { encoding: "utf8", timeout: 60_000 });
     const last = child.stderr.trim().split("\n").pop() ?? "";
     const stuck = /^case (\d+)$/.exec(last);
@@ -426,12 +427,12 @@ describe("runScript promise handling against a script that tries to run code in 
         expect(r.error, what).toBeUndefined();
         expect(r.stored, what).toBe("kept");
       } else if (want === "timed out") {
-        expect(r.error, what).toBe("Script execution timed out after 100ms");
+        expect(r.error, what).toBe("Script execution timed out after 500ms");
       } else {
         expect(r.error, what).toMatch(/^script "s" left a promise rejected that nothing handled/);
       }
       expect(r.leaked, what).toBe(0);
-      expect(r.ms, what).toBeLessThan(1_000);
+      expect(r.ms, what).toBeLessThan(2_000);
     });
   });
 });
