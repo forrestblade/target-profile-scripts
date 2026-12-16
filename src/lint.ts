@@ -424,7 +424,8 @@ export function lint(source: string, options: LintOptions = {}): LintResult {
       case "NewExpression": {
         stats.calls += 1;
         const callee = n.callee as Node;
-        if (n.type === "NewExpression" && callee.type === "Identifier" && callee.name === "RegExp") {
+        // RegExp('a') makes a regex as new RegExp('a') does.
+        if (callee.type === "Identifier" && callee.name === "RegExp") {
           stats.regexes += 1;
           push({ rule: "regex", severity: "warning", message: "Avoid regular expressions; even simple ones cost many instructions.", ...loc(n, source) });
         }
