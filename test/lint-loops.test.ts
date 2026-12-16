@@ -27,6 +27,14 @@ describe("for loops lint cannot count", () => {
     ["another declarator that assigns the counter", "for (var i = 0, k = (i = -100); i < 3; i++) {}"],
     ["the counter declared twice", "for (var i = 0, i = -100; i < 3; i++) {}"],
     ["the counter declared twice, the literal last", "for (var i = -100, i = 0; i < 3; i++) {}"],
+    ["an update list that also moves the counter", "for (var i = 0, k = 10; i < 3; i++, i++) {}"],
+    ["an update list that also assigns the counter", "for (var i = 0, k = 10; i < 3; i++, i = -100) {}"],
+    ["an update list without the counter", "for (var i = 0, k = 10; i < 3; k++, k--) {}"],
+    ["an init list that also assigns the counter", "for (i = 0, i = -100; i < 3; i++) {}"],
+    ["an init list that moves the counter", "for (i = 0, k = i++; i < 3; i++) {}"],
+    ["a unary minus as update", "for (var i = 60; i > 0; -i) {}"],
+    ["an init without the counter", "for (var k = 0; i < 60; i++) {}"],
+    ["an init list without the counter", "for (k = 0, m = 1; i < 60; i++) {}"],
   ])("calls a loop with %s open-ended, without throwing", (_, loop) => {
     expect(loops(loop).filter((p) => !p.startsWith("open-ended-loop: for-in"))).toEqual([openEnded]);
   });
@@ -49,6 +57,10 @@ describe("for loops lint counts", () => {
     ["a counter declared first beside another variable", "for (var i = 0, k = 10; i < 60; i++) {}", 60],
     ["a counter declared last beside another variable", "for (var k = 10, i = 0; i < 60; i++) {}", 60],
     ["a counter between variables without a start", "for (var k, i = 0, m; i < 60; i++) {}", 60],
+    ["an update list that moves another variable too", "for (var i = 0, k = 10; i < 60; i++, k--) {}", 60],
+    ["an update list with the counter last", "for (var i = 0, k = 10; i < 60; k--, i++) {}", 60],
+    ["an init list of assignments", "for (i = 0, k = 10; i < 60; i++, k--) {}", 60],
+    ["an init list with the counter last", "for (k = 10, i = 0; i < 60; i++) {}", 60],
   ])("counts %s", (_, loop, n) => {
     expect(loops(loop)).toEqual([count(n)]);
   });

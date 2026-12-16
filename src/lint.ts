@@ -205,30 +205,41 @@ function simpleLoopIterations(forNode: Node): number | null {
   const init = forNode.init as Node | null;
   const test = forNode.test as Node | null;
   const update = forNode.update as Node | null;
-  if (test?.type !== "BinaryExpression" || update?.type !== "UpdateExpression") return null;
-  // `var i = 0` (beside other variables too: `var i = 0, n = 10`) or `i = 0`
-  // (counter declared earlier, common in ES5).
+  if (test?.type !== "BinaryExpression" || !update) return null;
+  const testName = (test.left as Node).name;
+  const isCounter = (n: Node) => n.type === "Identifier" && n.name === testName;
+  // The parts of `i++, n--` or `i = 0, n = 10`, or the one expression.
+  const parts = (n: Node) => (n.type === "SequenceExpression" ? (n.expressions as Node[]) : [n]);
+  // `var i = 0` or `i = 0` (counter declared earlier, common in ES5), also beside
+  // other variables: `var i = 0, n = 10` or `i = 0, n = 10`.
   let variable: Node;
   let start: Node | null;
-  let others: Node[] = [];
+  let others: Node[];
   if (init?.type === "VariableDeclaration") {
     const declarations = init.declarations as Node[];
-    const testName = (test.left as Node).name;
-    const counter = declarations.find((d) => (d.id as Node).name === testName) ?? declarations[0];
+    const counter = declarations.find((d) => isCounter(d.id as Node)) ?? declarations[0];
     variable = counter.id as Node;
     start = counter.init as Node | null;
     others = declarations.filter((d) => d !== counter);
-  } else if (init?.type === "AssignmentExpression" && init.operator === "=") {
-    variable = init.left as Node;
-    start = init.right as Node;
+  } else if (init) {
+    const assignments = parts(init);
+    const counter = assignments.find((a) => a.type === "AssignmentExpression" && isCounter(a.left as Node)) ?? assignments[0];
+    if (counter.type !== "AssignmentExpression" || counter.operator !== "=") return null;
+    variable = counter.left as Node;
+    start = counter.right as Node;
+    others = assignments.filter((a) => a !== counter);
   } else {
     return null;
   }
+  // `i++`, or `i++` in a list like `i++, n--`.
+  const updates = parts(update);
+  const step = updates.find((u) => u.type === "UpdateExpression" && isCounter(u.argument as Node));
+  if (!step) return null;
+  others.push(...updates.filter((u) => u !== step));
   const left = test.left as Node;
   const end = test.right as Node;
-  const updated = update.argument as Node;
-  if (variable.type !== "Identifier" || left.type !== "Identifier" || updated.type !== "Identifier") return null;
-  if (left.name !== variable.name || updated.name !== variable.name) return null;
+  if (variable.type !== "Identifier" || left.type !== "Identifier") return null;
+  if (left.name !== variable.name) return null;
   const from = numberLiteral(start);
   const to = numberLiteral(end);
   if (from === null || to === null) return null;
@@ -236,7 +247,7 @@ function simpleLoopIterations(forNode: Node): number | null {
   let counterChanged = false;
   // Anything that writes the counter: i = .., i += .., i++, var i = .. (var does not
   // make a new scope in ES5) and for (i in ..) / for (var i in ..), in the body or
-  // in the other declarators of the init (`var i = 0, n = i++` or `var i = 0, i = 9`).
+  // in the rest of the init and update lists (`var i = 0, n = i++`, `i++, i = 9`).
   walk([others, forNode.body], (n) => {
     let target: Node | null = null;
     if (n.type === "AssignmentExpression") target = n.left as Node;
@@ -250,10 +261,10 @@ function simpleLoopIterations(forNode: Node): number | null {
   });
   if (counterChanged) return null;
 
-  const step = update.operator === "++" ? 1 : -1;
+  const direction = step.operator === "++" ? 1 : -1;
   const op = test.operator as string;
-  if (step === 1 ? op !== "<" && op !== "<=" : op !== ">" && op !== ">=") return null;
-  return countSteps(from, to, step, op);
+  if (direction === 1 ? op !== "<" && op !== "<=" : op !== ">" && op !== ">=") return null;
+  return countSteps(from, to, direction, op);
 }
 
 /** Loops spanning up to this many steps are counted by stepping; longer ones by arithmetic. */
