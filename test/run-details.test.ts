@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { runScript, type RequestInput } from "../src/run.js";
+import vm from "node:vm";
+import { describe, expect, it, vi } from "vitest";
+import { runScript, type RequestInput, type RunResult } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
 
 const roomy = { timeoutMs: 2_000 };
@@ -195,6 +196,66 @@ describe("runScript promise handling after a time-out", () => {
     expect(await countingLeaks(() => (r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 100 })))).toBe(1);
     expect(r?.error?.message).toBe("Script execution timed out after 100ms");
     expect(r?.durationMs).toBeLessThan(1_000);
+  });
+});
+
+describe("runScript promise handling when Node reports a time-out after the step finished", () => {
+  // Node's vm watchdog is a timer on a thread of its own. On a busy machine the process
+  // can be paused after a step's work is done and before the watchdog is stopped; the
+  // timer then fires and Node throws its time-out for work that finished. This stands
+  // in for that: the step runs, then Node's time-out error is thrown.
+  function lateWatchdog(step: "mark" | "drain", source: string): RunResult {
+    const original = vm.Script.prototype.runInContext;
+    let marked = false;
+    let fired = false;
+    const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
+      const marking = Array.isArray((context as { call?: unknown }).call);
+      const draining = marked && !marking;
+      const out = original.call(this, context, options);
+      if (marking) marked = true;
+      if (!fired && ((step === "mark" && marking) || (step === "drain" && draining))) {
+        fired = true;
+        throw Object.assign(new Error("Script execution timed out after 20ms"), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+      }
+      return out;
+    });
+    try {
+      const r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 100 });
+      expect(fired, `the ${step} step ran`).toBe(true);
+      return r;
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  for (const step of ["mark", "drain"] as const) {
+    it(`keeps the value of a script that finished, after the ${step} step`, () => {
+      const r = lateWatchdog(step, "Promise.resolve(1); new Promise(function () {}); return 1;");
+      expect(r.error).toBeUndefined();
+      expect(r.value).toBe(1);
+    });
+
+    it(`reports what the script left rejected, after the ${step} step`, async () => {
+      let r: RunResult | undefined;
+      expect(await countingLeaks(() => (r = lateWatchdog(step, "Promise.reject(new Error('gone')); return 1;")))).toBe(0);
+      expect(r?.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+    });
+  }
+
+  it("runs no then the script gave a promise's value after the promise was fulfilled", () => {
+    // Handing that value on would queue a job that calls it, behind the runner's own last job.
+    const r = run("var o = {}; Promise.resolve(o); o.then = function () { for (;;) {} }; return 1;");
+    expect(r.error).toBeUndefined();
+    expect(r.value).toBe(1);
+    expect(r.durationMs).toBeLessThan(1_000);
+  });
+
+  it("keeps the time-out of a drain that may have run the script's own jobs", () => {
+    // The script's constructor handled this promise, so its jobs may be queued after ours.
+    const source =
+      "var p = Promise.resolve(1); Object.freeze(p);" +
+      "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { return Promise; } }); return 1;";
+    expect(lateWatchdog("drain", source).error?.message).toBe("Script execution timed out after 100ms");
   });
 });
 

@@ -304,19 +304,31 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // undefined makes it use the built-in Promise without reading anything else. On a
 // non-extensible promise that cannot be added, and when the constructor lookup fails, the
 // promise stays unhandled and is counted in failed.
-const SETTLE = `(function (then, apply, define) {
-  return function (promises, reasons, failed) {
+// done[0] says every promise was gone through. When every constructor was pinned, the
+// queue holds only these handlers, which queue nothing (the fulfilment handler returns
+// undefined, never the script's value, which could be a thenable by now), and a last
+// job of a promise of our own sets done[1]: once it has run, the queue is empty.
+const SETTLE = `(function (then, apply, define, P) {
+  function ignore() {}
+  return function (promises, reasons, failed, done) {
+    var pinned = true;
     for (var i = 0; i < promises.length; i++) {
-      try { define(promises[i], "constructor", { value: undefined, configurable: true }); } catch (_) {}
-      try { apply(then, promises[i], [undefined, function (r) { reasons[reasons.length] = r; }]); } catch (_) { failed[failed.length] = i; }
+      try { define(promises[i], "constructor", { value: undefined, configurable: true }); } catch (_) { pinned = false; }
+      try { apply(then, promises[i], [ignore, function (r) { reasons[reasons.length] = r; }]); } catch (_) { failed[failed.length] = i; }
     }
+    if (pinned) {
+      var last = new P(function (resolve) { resolve(); });
+      define(last, "constructor", { value: undefined, configurable: true });
+      apply(then, last, [function () { done[1] = true; }]);
+    }
+    done[0] = true;
   };
-})(Promise.prototype.then, Reflect.apply, Object.defineProperty)`;
+})(Promise.prototype.then, Reflect.apply, Object.defineProperty, Promise)`;
 
 // Calls a function under a time limit from a context of its own, so the script's
 // context does not drain its job queue afterwards, as it does after each runInContext.
 const caller = vm.createContext(Object.create(null));
-const CALL = new vm.Script("call[0](call[1], call[2], call[3])");
+const CALL = new vm.Script("call[0](call[1], call[2], call[3], call[4])");
 // Runs nothing, so the script's context drains its job queue and nothing else.
 const DRAIN = new vm.Script("void 0");
 // Least time to mark the promises handled, even with the budget spent. It runs our code
@@ -341,16 +353,27 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  * the script made non-extensible whose constructor or species lookup is a getter; if
  * that never returns, this throws the timeout error and the promises not yet marked
  * can still reach the process.
+ *
+ * Node reports a time-out whenever its watchdog fired, also when the process was paused
+ * after the step's work was done. A step whose work is known to be done is not timed out.
  */
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): { reasons: unknown[]; unhandled: number } {
   const reasons: unknown[] = [];
   const failed: unknown[] = [];
+  const done = [false, false];
   if (typeof fn !== "function" || promises.length === 0) return { reasons, unhandled: 0 };
   const timeout = (floor: number) => Math.min(Math.max(floor, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
+  const step = (run: () => void, finished: () => boolean) => {
+    try {
+      run();
+    } catch (e) {
+      if (!isTimeout(e) || !finished()) throw e;
+    }
+  };
   try {
-    caller.call = [fn, promises, reasons, failed];
-    CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) });
-    if (read) DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) });
+    caller.call = [fn, promises, reasons, failed, done];
+    step(() => CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) }), () => done[0]);
+    if (read) step(() => DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) }), () => done[1]);
   } catch (e) {
     throw isTimeout(e) ? clock.timedOut() : e;
   } finally {
