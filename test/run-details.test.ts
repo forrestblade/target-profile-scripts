@@ -149,6 +149,17 @@ describe("runScript promise handling under the budget", () => {
     });
   }
 
+  // Pinning a constructor reads the descriptor's fields, inherited ones too.
+  for (const field of ["enumerable", "writable", "get", "set"]) {
+    it(`reads no ${field} the script put on Object.prototype while it pins constructors`, () => {
+      const state = createVisitorState();
+      const source = `Promise.resolve(1); Promise.reject(2).catch(function () {}); Object.defineProperty(Object.prototype, '${field}', { get: function () { for (;;) {} } }); return 'kept';`;
+      const r = runScript({ name: "s", source }, {}, state, { timeoutMs: 100 });
+      expect(r.error).toBeUndefined();
+      expect(state.attributes.s).toBe("kept");
+    });
+  }
+
   it("keeps the value when that code stays inside the budget", () => {
     const state = createVisitorState();
     const r = runScript({ name: "s", source: `${unpinned(10, 20)} return 'kept';` }, {}, state, { timeoutMs: 1_000 });

@@ -310,23 +310,25 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // job of a promise of our own sets done[1]: once it has run, the queue is empty.
 // done[2] says every constructor was pinned, so no script code ran while marking and
 // none can run while draining.
-const SETTLE = `(function (then, apply, define, P) {
+const SETTLE = `(function (then, apply, define, P, freeze) {
+  // define reads the descriptor's fields, inherited ones too: with no prototype, none is the script's.
+  var unset = freeze({ __proto__: null, value: undefined, configurable: true });
   function ignore() {}
   return function (promises, reasons, failed, done) {
     var pinned = true;
     for (var i = 0; i < promises.length; i++) {
-      try { define(promises[i], "constructor", { value: undefined, configurable: true }); } catch (_) { pinned = false; }
+      try { define(promises[i], "constructor", unset); } catch (_) { pinned = false; }
       try { apply(then, promises[i], [ignore, function (r) { reasons[reasons.length] = r; }]); } catch (_) { failed[failed.length] = i; }
     }
     if (pinned) {
       var last = new P(function (resolve) { resolve(); });
-      define(last, "constructor", { value: undefined, configurable: true });
+      define(last, "constructor", unset);
       apply(then, last, [function () { done[1] = true; }]);
     }
     done[2] = pinned;
     done[0] = true;
   };
-})(Promise.prototype.then, Reflect.apply, Object.defineProperty, Promise)`;
+})(Promise.prototype.then, Reflect.apply, Object.defineProperty, Promise, Object.freeze)`;
 
 // Calls a function under a time limit from a context of its own, so the script's
 // context does not drain its job queue afterwards, as it does after each runInContext.
