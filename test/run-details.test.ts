@@ -132,3 +132,9 @@ describe("runScript promise handling under the budget", () => {
     expect(r?.durationMs).toBeLessThan(800);
   });
 });
+
+describe("runScript method results", () => {
+  it("gives the script undefined, not null, from a method that returns nothing", () => {
+    expect(run("return user.setLocal('a', 1) === undefined;").value).toBe(true);
+  });
+});

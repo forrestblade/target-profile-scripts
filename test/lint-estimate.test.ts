@@ -18,4 +18,8 @@ describe("instruction estimate, node by node", () => {
   ])("%s", (_, source, n) => {
     expect(lint(source).stats.estimatedInstructions).toBe(n);
   });
+
+  it("counts regex literals in stats.regexes", () => {
+    expect(lint("return /a/.test(page.url) || /b/.test(page.url);").stats.regexes).toBe(2);
+  });
 });
