@@ -25,6 +25,8 @@ Under heavy load (36 runners and 12 busy loops on 11 cores, load 20 to 40), abou
 
 A heavily loaded machine can still time out a script that would finish: the budget is wall-clock time, and the process can be paused for longer than any margin (once 1,508 ms here). With 36 runners and 12 busy loops on 11 cores, at load 41 to 63, a one-line script at the default 100 ms timed out in 47 of 4,536 runs: 46 while its body ran, 1 while its promises were handled. Running it again clears it; `--timeout` gives a busy machine more room.
 
+Node's own time limit can be lost under that load. On Node 26.15 with 36 runners and 12 busy loops, an endless loop ran on until the process was killed in 6 of about 2,800 timed-out runs through `runScript`, and in 3 of about 3,300 through bare `vm` calls shaped like the runner's (a fresh context, a compiled function, a time limit); a sample of each stuck process showed the loop running and no watchdog thread left. Nothing inside the process can stop that, so run scripts you do not trust in a process you can kill.
+
 ## Thrown values
 
 A script can throw anything, including a Proxy whose traps never return or an object whose `stack`, `message` or `code` getter never returns. The runner reads such a value only inside the script's context, under what is left of the budget:
