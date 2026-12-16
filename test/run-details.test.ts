@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { runScript, type RequestInput, type RunResult } from "../src/run.js";
@@ -352,6 +353,86 @@ describe("runScript promise handling when Node reports a time-out after the step
       "var p = Promise.resolve(1); Object.freeze(p);" +
       "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { return Promise; } }); return 1;";
     expect(lateWatchdog("drain", source).error?.message).toBe("Script execution timed out after 100ms");
+  });
+});
+
+describe("runScript promise handling against a script that tries to run code in it", () => {
+  // Every trap is code that never returns. If the runner ran any of it while it handled the
+  // promises, the run would time out or, in a step with no time limit, never end; so these
+  // run in a child process with a time limit of its own (test/fixtures/run-each.ts).
+  const F = "function () { for (;;) {} }";
+  const trap = (target: string, key: string) => `Object.defineProperty(${target}, ${key}, { __proto__: null, get: ${F}, configurable: true });`;
+  // Promises of each kind the runner handles: fulfilled, pending, rejected and caught, and
+  // made by an async function and an async generator left waiting. None of the script's own
+  // jobs, which run before the body returns, may pass a trap: that would be the body's time.
+  const made =
+    "Promise.resolve(1); new Promise(function () {}); Promise.reject(2).catch(function () {});" +
+    "var never = { then: function () {} }; (async function () { await never; })();" +
+    "var g = (async function* () { await never; })(); g.next(); g.next();";
+  const kept: [string, string][] = [
+    ["getters for every descriptor field on Object.prototype", ["value", "writable", "get", "set", "enumerable", "configurable"].map((k) => trap("Object.prototype", `'${k}'`)).join("")],
+    ["a constructor getter on Promise.prototype", trap("Promise.prototype", "'constructor'")],
+    ["a Symbol.species getter on Promise", trap("Promise", "Symbol.species")],
+    ["then replaced on Promise.prototype", `Promise.prototype.then = ${F};`],
+    ["a then getter on Promise.prototype", trap("Promise.prototype", "'then'")],
+    ["a then getter on Object.prototype", trap("Object.prototype", "'then'")],
+    ["a thenable fulfilment value", `var o = {}; Promise.resolve(o); o.then = ${F};`],
+    ["a thenable rejection reason that is caught", `var o = {}; Promise.reject(o).catch(function () {}); o.then = ${F};`],
+    [
+      "a Proxy as a promise's prototype",
+      `var h = {}; ['get', 'has', 'getOwnPropertyDescriptor', 'defineProperty', 'set', 'getPrototypeOf'].forEach(function (k) { h[k] = ${F}; });` +
+        "var p = Promise.resolve(1); Object.setPrototypeOf(p, new Proxy(Promise.prototype, h));",
+    ],
+    ["index and length setters on Array.prototype", `${trap("Array.prototype", "'0'")}${trap("Array.prototype", "'1'")}${trap("Array.prototype", "'2'")}`],
+    [
+      "the built-ins the runner calls replaced",
+      `Reflect.apply = ${F}; Reflect.defineProperty = ${F}; Object.defineProperty = ${F}; Object.freeze = ${F}; Function.prototype.call = ${F}; Function.prototype.apply = ${F};`,
+    ],
+    ["the global Promise replaced by a getter", trap("globalThis", "'Promise'")],
+    ["Error.prepareStackTrace and Error.stackTraceLimit", `Error.prepareStackTrace = ${F}; ${trap("Error", "'stackTraceLimit'")}`],
+    ["Symbol.asyncIterator, toPrimitive and toStringTag getters", `${trap("Object.prototype", "Symbol.asyncIterator")}${trap("Object.prototype", "Symbol.toPrimitive")}${trap("Object.prototype", "Symbol.toStringTag")}`],
+    [
+      "a Promise subclass with a species and constructor getter",
+      `class Q extends Promise { static get [Symbol.species]() { for (;;) {} } } Q.resolve(1); new Q(function () {}); ${trap("Q.prototype", "'constructor'")}`,
+    ],
+  ];
+  const cases = [
+    ...kept.map(([what, source]) => ({ what, source: `${made} ${source} return 'kept';`, expect: "kept" })),
+    // A promise whose constructor cannot be pinned: the runner may run its getter, under a time limit.
+    {
+      what: "an own constructor getter that cannot be replaced",
+      source: `var p = Promise.resolve(1); Object.defineProperty(p, 'constructor', { __proto__: null, get: ${F} }); return 'kept';`,
+      expect: "timed out",
+    },
+    {
+      what: "a rejected promise with a Proxy reason whose traps never return",
+      source: `var h = {}; ['get', 'has', 'getOwnPropertyDescriptor', 'getPrototypeOf', 'ownKeys'].forEach(function (k) { h[k] = ${F}; }); Promise.reject(new Proxy({}, h)); return 'kept';`,
+      expect: "left rejected",
+    },
+  ];
+
+  it("ends every run, keeps the value when the script finished, and leaks nothing", () => {
+    const input = JSON.stringify(cases.map(({ source }) => ({ source, timeoutMs: 100 })));
+    const child = spawnSync(process.execPath, ["--import", "tsx", "test/fixtures/run-each.ts", input], { encoding: "utf8", timeout: 60_000 });
+    const last = child.stderr.trim().split("\n").pop() ?? "";
+    const stuck = /^case (\d+)$/.exec(last);
+    expect(child.signal, `stuck on: ${stuck ? cases[Number(stuck[1])].what : last}`).toBeNull();
+    expect(child.status, child.stderr).toBe(0);
+    const out = JSON.parse(child.stdout) as { error?: string; stored: unknown; ms: number; leaked: number }[];
+    expect(out).toHaveLength(cases.length);
+    cases.forEach(({ what, expect: want }, i) => {
+      const r = out[i];
+      if (want === "kept") {
+        expect(r.error, what).toBeUndefined();
+        expect(r.stored, what).toBe("kept");
+      } else if (want === "timed out") {
+        expect(r.error, what).toBe("Script execution timed out after 100ms");
+      } else {
+        expect(r.error, what).toMatch(/^script "s" left a promise rejected that nothing handled/);
+      }
+      expect(r.leaked, what).toBe(0);
+      expect(r.ms, what).toBeLessThan(1_000);
+    });
   });
 });
 
