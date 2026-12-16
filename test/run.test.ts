@@ -429,6 +429,30 @@ describe("runScript on a frozen promise with a constructor getter that never ret
   });
 });
 
+describe("runScript on a frozen promise with a constructor getter that throws", () => {
+  it("fails the run instead of reporting success, and that promise reaches the process", async () => {
+    const others = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    let leaked = 0;
+    process.on("unhandledRejection", () => (leaked += 1));
+    try {
+      const source = "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { throw 2; } }); return 1;";
+      const state = createVisitorState({ frozen: "keep" });
+      const result = runScript({ name: "frozen", source }, {}, state, { timeoutMs: 2_000 });
+      expect(result.error?.message).toBe(
+        'script "frozen" left a promise the runner could not handle, because looking up its constructor threw; if it was rejected, that reaches the process',
+      );
+      expect(result.value).toBeUndefined();
+      expect(state.attributes.frozen).toBe("keep");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(leaked).toBe(1);
+    } finally {
+      process.removeAllListeners("unhandledRejection");
+      for (const other of others) process.on("unhandledRejection", other);
+    }
+  });
+});
+
 describe("runScript time budget", () => {
   noLeakedRejections();
   // Spend half the budget in the body, then hang in the next stage. One budget means the

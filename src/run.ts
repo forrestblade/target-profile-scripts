@@ -181,7 +181,8 @@ export function runScript(
   // Always handle what the script left rejected, even after an error, or it would reach
   // the process; read the reasons only when nothing else went wrong.
   try {
-    const reasons = settle(intrinsics[1], promises.unchained(), context, clock, !error);
+    const { reasons, unhandled } = settle(intrinsics[1], promises.unchained(), context, clock, !error);
+    if (!error && unhandled > 0) error = notHandled(script.name, unhandled);
     if (!error && reasons.length > 0) error = leftRejected(script.name, reasons, context, clock);
   } catch (e) {
     error ??= toError(e, context, clock);
@@ -299,12 +300,14 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // so it never reaches the process; the handlers run, and record the reasons, only
 // when the context's job queue is next drained. `then` reads the promise's
 // constructor, which a script could have made a getter; an own `constructor` of
-// undefined makes it use the built-in Promise without reading anything else.
+// undefined makes it use the built-in Promise without reading anything else. On a
+// frozen promise that cannot be added, and when the constructor lookup throws, the
+// promise stays unhandled and is counted in failed.
 const SETTLE = `(function (then, apply, define) {
-  return function (promises, reasons) {
+  return function (promises, reasons, failed) {
     for (var i = 0; i < promises.length; i++) {
       try { define(promises[i], "constructor", { value: undefined, configurable: true }); } catch (_) {}
-      try { apply(then, promises[i], [undefined, function (r) { reasons[reasons.length] = r; }]); } catch (_) {}
+      try { apply(then, promises[i], [undefined, function (r) { reasons[reasons.length] = r; }]); } catch (_) { failed[failed.length] = i; }
     }
   };
 })(Promise.prototype.then, Reflect.apply, Object.defineProperty)`;
@@ -312,7 +315,7 @@ const SETTLE = `(function (then, apply, define) {
 // Calls a function under a time limit from a context of its own, so the script's
 // context does not drain its job queue afterwards, as it does after each runInContext.
 const caller = vm.createContext(Object.create(null));
-const CALL = new vm.Script("call[0](call[1], call[2])");
+const CALL = new vm.Script("call[0](call[1], call[2], call[3])");
 // Runs nothing, so the script's context drains its job queue and nothing else.
 const DRAIN = new vm.Script("void 0");
 const SETTLE_FLOOR_MS = 20;
@@ -321,7 +324,7 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
 
 /**
  * Handles every unchained promise and returns the reasons of the ones that were
- * rejected. It marks them from another context, so nothing of ours is on the
+ * rejected, and how many it could not handle. It marks them from another context, so nothing of ours is on the
  * script's global while script code could run. With `read` the script's context
  * then drains its job queue, which runs the handlers. Without it (the run already
  * failed, maybe on time) it runs no more of the script's jobs.
@@ -332,12 +335,13 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  * has a `constructor` getter; if that never returns, this throws the timeout
  * error and the promises not yet marked can still reach the process.
  */
-function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): unknown[] {
+function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): { reasons: unknown[]; unhandled: number } {
   const reasons: unknown[] = [];
-  if (typeof fn !== "function" || promises.length === 0) return reasons;
+  const failed: unknown[] = [];
+  if (typeof fn !== "function" || promises.length === 0) return { reasons, unhandled: 0 };
   const timeout = () => Math.min(Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
   try {
-    caller.call = [fn, promises, reasons];
+    caller.call = [fn, promises, reasons, failed];
     CALL.runInContext(caller, { timeout: timeout() });
     if (read) DRAIN.runInContext(context, { timeout: timeout() });
   } catch (e) {
@@ -345,7 +349,16 @@ function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, 
   } finally {
     delete caller.call;
   }
-  return reasons;
+  return { reasons, unhandled: failed.length };
+}
+
+/**
+ * The run's error when a promise could not be handled: the script froze it and looking up
+ * its constructor threw. Whether it was rejected cannot be read without that lookup.
+ */
+function notHandled(name: string, count: number): Error {
+  const what = count === 1 ? "a promise" : `${count} promises`;
+  return new Error(`script "${name}" left ${what} the runner could not handle, because looking up its constructor threw; if it was rejected, that reaches the process`);
 }
 
 /** The run's error when the script left promises rejected, named after the script. */
