@@ -189,6 +189,19 @@ describe("runScript promise handling after a time-out", () => {
     expect(r?.error?.message).toBe("Script execution timed out after 100ms");
   });
 
+  it("reads the reasons when draining the job queue is slow and the budget is spent", () => {
+    // A job of the script's that takes 60 ms stands in for a machine that pauses the
+    // process while the queue drains; the run finished and is not timed out.
+    const source =
+      "var p = Promise.reject(1); Object.freeze(p);" +
+      "var queued = false;" +
+      "function S(ex) { if (!queued) { queued = true; Promise.resolve().then(function () { var t = Date.now(); while (Date.now() - t < 60) {} }); } return new Promise(ex); }" +
+      "var C = {}; C[Symbol.species] = S; Object.defineProperty(Promise.prototype, 'constructor', { get: function () { return C; } }); return 1;";
+    const r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 10 });
+    // With the budget spent, the reason itself cannot be read as text.
+    expect(r.error?.message).toMatch(/^script "s" left a promise rejected that nothing handled: /);
+  });
+
   it("gives a constructor getter that never returns a bounded time once the budget is spent", async () => {
     const source =
       "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); for (;;) {}";

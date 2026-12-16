@@ -336,7 +336,9 @@ const DRAIN = new vm.Script("void 0");
 // past it would leave a rejection to reach the process, so it does not track load.
 const MARK_FLOOR_MS = 250;
 // Least time to drain the job queue and record the reasons, after a run that went well.
-const DRAIN_FLOOR_MS = 20;
+// It runs our handlers and at worst jobs a getter the script hid queued; this bounds
+// those. A process descheduled past it would time out a run that finished.
+const DRAIN_FLOOR_MS = 250;
 /** The longest time-out Node's vm takes, 2^32 - 1 ms (about 50 days). */
 export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
 
@@ -348,7 +350,7 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  * failed, maybe on time) it runs no more of the script's jobs.
  *
  * Each step takes microseconds, but the budget may be spent and a busy machine can
- * pause the process for tens of milliseconds, so marking gets at least MARK_FLOOR_MS
+ * pause the process for hundreds of milliseconds, so marking gets at least MARK_FLOOR_MS
  * and draining at least DRAIN_FLOOR_MS. Marking runs script code only for a promise
  * the script made non-extensible whose constructor or species lookup is a getter; if
  * that never returns, this throws the timeout error and the promises not yet marked
