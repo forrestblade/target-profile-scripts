@@ -121,6 +121,15 @@ describe("runScript promise handling under the budget", () => {
     expect(r.durationMs).toBeLessThan(1_000);
   });
 
+  it("counts the promises it could not handle", async () => {
+    const source =
+      "var p = Promise.reject(1), q = Promise.reject(2); Object.freeze(p); Object.freeze(q);" +
+      "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { throw 0; } }); return 1;";
+    let r: ReturnType<typeof runScript> | undefined;
+    expect(await countingLeaks(() => (r = run(source)))).toBe(2);
+    expect(r?.error?.message).toMatch(/^script "s" left 2 promises the runner could not handle/);
+  });
+
   it("gives a constructor getter that never returns only what is left of the budget", async () => {
     const source =
       "var t = Date.now(); while (Date.now() - t < 300) {}" +

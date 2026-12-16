@@ -21,8 +21,10 @@ describe("for loops lint cannot count", () => {
     ["an update of another variable", "for (var i = 0; i < 60; j++) {}"],
     ["a counter that moves away from the bound", "for (var i = 5; i > 0; i++) {}"],
     ["a bound that is not a plain number", "for (var i = 0; i < ~-60; i++) {}"],
+    ["a for-in in its body that reuses the counter", "for (var i = 0; i < 3; i++) { for (i in o) {} }"],
+    ["a for-in var in its body that reuses the counter", "for (var i = 0; i < 3; i++) { for (var i in o) {} }"],
   ])("calls a loop with %s open-ended, without throwing", (_, loop) => {
-    expect(loops(loop)).toEqual([openEnded]);
+    expect(loops(loop).filter((p) => !p.startsWith("open-ended-loop: for-in"))).toEqual([openEnded]);
   });
 
   it("names a for-in loop as such", () => {
