@@ -142,6 +142,38 @@ describe("runScript promise handling under the budget", () => {
   });
 });
 
+describe("runScript on a promise it cannot mark handled", () => {
+  // The family docs/runner-limits.md describes: a rejected promise the script made
+  // non-extensible, whose constructor or species lookup throws or gives no constructor.
+  const getterThrows = "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { throw 0; } });";
+  const cases: [string, string][] = [
+    ["frozen, a constructor getter that throws", `var p = Promise.reject(1); Object.freeze(p); ${getterThrows}`],
+    ["sealed, a constructor getter that throws", `var p = Promise.reject(1); Object.seal(p); ${getterThrows}`],
+    ["not extensible, a constructor getter that throws", `var p = Promise.reject(1); Object.preventExtensions(p); ${getterThrows}`],
+    ["frozen, a constructor that is a number", "var p = Promise.reject(1); Object.freeze(p); Promise.prototype.constructor = 5;"],
+    ["frozen with its own constructor that is a number", "var p = Promise.reject(1); p.constructor = 5; Object.freeze(p);"],
+    [
+      "frozen, a species getter that throws",
+      "var p = Promise.reject(1); Object.freeze(p); var C = {}; Object.defineProperty(C, Symbol.species, { get: function () { throw 0; } }); Promise.prototype.constructor = C;",
+    ],
+    ["frozen, a species that is not a constructor", "var p = Promise.reject(1); Object.freeze(p); var C = {}; C[Symbol.species] = 5; Promise.prototype.constructor = C;"],
+  ];
+
+  it("still handles a frozen promise when nothing hides its constructor", async () => {
+    let r: ReturnType<typeof runScript> | undefined;
+    expect(await countingLeaks(() => (r = run("var p = Promise.reject(1); Object.freeze(p); return 1;")))).toBe(0);
+    expect(r?.error?.message).toBe('script "s" left a promise rejected that nothing handled: 1');
+  });
+
+  for (const [what, source] of cases) {
+    it(`fails the run and leaks that one rejection: ${what}`, async () => {
+      let r: ReturnType<typeof runScript> | undefined;
+      expect(await countingLeaks(() => (r = run(`${source} return 1;`)))).toBe(1);
+      expect(r?.error?.message).toMatch(/^script "s" left a promise the runner could not handle/);
+    });
+  }
+});
+
 describe("runScript promise handling after a time-out", () => {
   // The run is already out of time when its promises are handled. A getter that takes
   // 60 ms stands in for a machine so busy that handling them takes that long; the
