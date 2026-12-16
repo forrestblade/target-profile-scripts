@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { lint } from "../src/lint.js";
+
+/** The loop problems of a script that declares o, j and n, as "rule: first words". */
+const loops = (loop: string) =>
+  lint(`try {\nvar o = {}, j = 0, n = 3;\n${loop}\nreturn 1;\n} catch (e) {\n  return 0;\n}`)
+    .problems.filter((p) => p.rule === "loop-iterations" || p.rule === "open-ended-loop")
+    .map((p) => `${p.rule}: ${p.message.split(";")[0]}`);
+const openEnded = "open-ended-loop: Cannot determine a simple fixed iteration count";
+const count = (n: number) => `loop-iterations: for loop has ${n} iterations`;
+
+describe("for loops lint cannot count", () => {
+  it.each([
+    ["a counter declared with no start", "for (var i; i < 3; i++) {}"],
+    ["no init", "for (; j < 3; j++) {}"],
+    ["no test", "for (var i = 0; ; i++) { break; }"],
+    ["no update", "for (var i = 0; i < 3;) { i++; }"],
+    ["a test that is not a comparison", "for (var i = 0; i; i++) {}"],
+    ["a property as counter", "for (o.i = 0; o.i < 60; o.i++) {}"],
+    ["a test on another variable", "for (var i = 0; j < 60; i++) {}"],
+    ["an update of another variable", "for (var i = 0; i < 60; j++) {}"],
+    ["a counter that moves away from the bound", "for (var i = 5; i > 0; i++) {}"],
+    ["a bound that is not a plain number", "for (var i = 0; i < ~-60; i++) {}"],
+  ])("calls a loop with %s open-ended, without throwing", (_, loop) => {
+    expect(loops(loop)).toEqual([openEnded]);
+  });
+
+  it("names a for-in loop as such", () => {
+    expect(lint("for (var k in page) {} return 1;").problems.find((p) => p.rule === "open-ended-loop")?.message).toBe(
+      "for-in loop has no fixed bound; Adobe asks for limited for loops (50 iterations max).",
+    );
+  });
+});
+
+describe("for loops lint counts", () => {
+  it.each([
+    ["a unary plus on the bounds", "for (var i = +0; i < +60; i++) {}", 60],
+    ["a decreasing counter with >", "for (var i = 60; i > 9; i--) {}", 51],
+    ["a decreasing counter with >=", "for (var i = 60; i >= 9; i--) {}", 52],
+    ["a long loop that does not start at 0", "for (var i = 1; i < 200001; i++) {}", 200000],
+    ["a long loop with <=", "for (var i = 0; i <= 200000; i++) {}", 200001],
+    ["a long decreasing loop with >=", "for (var i = 200000; i >= 0; i--) {}", 200001],
+  ])("counts %s", (_, loop, n) => {
+    expect(loops(loop)).toEqual([count(n)]);
+  });
+
+  it("warns once for one loop over the limit, not again for the script's total", () => {
+    expect(loops("for (var i = 0; i < 60; i++) {}")).toEqual([count(60)]);
+  });
+
+  it("counts loops in stats.loops", () => {
+    expect(lint("while (n) {} do {} while (n); for (var k in page) {} for (var i = 0; i < 2; i++) {} return 1;").stats.loops).toBe(4);
+  });
+});
