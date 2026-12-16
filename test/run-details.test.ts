@@ -418,8 +418,13 @@ describe("runScript promise handling against a script that tries to run code in 
       `class Q extends Promise { static get [Symbol.species]() { for (;;) {} } } Q.resolve(1); new Q(function () {}); ${trap("Q.prototype", "'constructor'")}`,
     ],
   ];
-  const cases = [
+  const cases: { what: string; source: string; expect: string; withinMs?: number; timeoutMs?: number }[] = [
     ...kept.map(([what, source]) => ({ what, source: `${made} ${source} return 'kept';`, expect: "kept" })),
+    // Handling many promises is the runner's work past the budget (each takes a few
+    // microseconds, most of it Node's rejection tracking); it must not stop part way and
+    // leak the rest to the process. With far more, Node's own list of unhandled rejections
+    // overflows while the body runs, whatever the runner does.
+    { what: "200,000 rejected promises, then a time-out", source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); for (;;) {}", expect: "timed out", withinMs: 10_000, timeoutMs: 1_000 },
     // A promise whose constructor cannot be pinned: the runner may run its getter, under a time limit.
     {
       what: "an own constructor getter that cannot be replaced",
@@ -435,7 +440,7 @@ describe("runScript promise handling against a script that tries to run code in 
 
   it("ends every run, keeps the value when the script finished, and leaks nothing", () => {
     // A trap never returns, so any budget catches it; 500 ms keeps a busy machine from failing a body.
-    const input = JSON.stringify(cases.map(({ source }) => ({ source, timeoutMs: 500 })));
+    const input = JSON.stringify(cases.map(({ source, timeoutMs = 500 }) => ({ source, timeoutMs })));
     const child = spawnSync(process.execPath, ["--import", "tsx", "test/fixtures/run-each.ts", input], { encoding: "utf8", timeout: 60_000 });
     const last = child.stderr.trim().split("\n").pop() ?? "";
     const stuck = /^case (\d+)$/.exec(last);
@@ -443,18 +448,18 @@ describe("runScript promise handling against a script that tries to run code in 
     expect(child.status, child.stderr).toBe(0);
     const out = JSON.parse(child.stdout) as { error?: string; stored: unknown; ms: number; leaked: number }[];
     expect(out).toHaveLength(cases.length);
-    cases.forEach(({ what, expect: want }, i) => {
+    cases.forEach(({ what, expect: want, withinMs = 2_000 }, i) => {
       const r = out[i];
       if (want === "kept") {
         expect(r.error, what).toBeUndefined();
         expect(r.stored, what).toBe("kept");
       } else if (want === "timed out") {
-        expect(r.error, what).toBe("Script execution timed out after 500ms");
+        expect(r.error, what).toMatch(/^Script execution timed out after \d+ms$/);
       } else {
         expect(r.error, what).toMatch(/^script "s" left a promise rejected that nothing handled/);
       }
       expect(r.leaked, what).toBe(0);
-      expect(r.ms, what).toBeLessThan(2_000);
+      expect(r.ms, what).toBeLessThan(withinMs);
     });
   });
 });
