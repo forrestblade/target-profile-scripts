@@ -142,6 +142,30 @@ describe("runScript promise handling under the budget", () => {
   });
 });
 
+describe("runScript promise handling after a time-out", () => {
+  // The run is already out of time when its promises are handled. A getter that takes
+  // 60 ms stands in for a machine so busy that handling them takes that long; the
+  // rejection must still be handled and not reach the process.
+  const slowGetter =
+    "var p = Promise.reject(1); Object.freeze(p);" +
+    "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { var t = Date.now(); while (Date.now() - t < 60) {} return Promise; } });";
+
+  it("still handles what the script left rejected when that is slow", async () => {
+    let r: ReturnType<typeof runScript> | undefined;
+    expect(await countingLeaks(() => (r = runScript({ name: "s", source: `${slowGetter} for (;;) {}` }, {}, createVisitorState(), { timeoutMs: 100 })))).toBe(0);
+    expect(r?.error?.message).toBe("Script execution timed out after 100ms");
+  });
+
+  it("gives a constructor getter that never returns a bounded time once the budget is spent", async () => {
+    const source =
+      "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); for (;;) {}";
+    let r: ReturnType<typeof runScript> | undefined;
+    expect(await countingLeaks(() => (r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 100 })))).toBe(1);
+    expect(r?.error?.message).toBe("Script execution timed out after 100ms");
+    expect(r?.durationMs).toBeLessThan(1_000);
+  });
+});
+
 describe("runScript method results", () => {
   it("gives the script undefined, not null, from a method that returns nothing", () => {
     expect(run("return user.setLocal('a', 1) === undefined;").value).toBe(true);

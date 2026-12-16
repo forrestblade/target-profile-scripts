@@ -318,7 +318,12 @@ const caller = vm.createContext(Object.create(null));
 const CALL = new vm.Script("call[0](call[1], call[2], call[3])");
 // Runs nothing, so the script's context drains its job queue and nothing else.
 const DRAIN = new vm.Script("void 0");
-const SETTLE_FLOOR_MS = 20;
+// Least time to mark the promises handled, even with the budget spent. It runs our code
+// and at worst a getter the script hid; this bounds that getter. A process descheduled
+// past it would leave a rejection to reach the process, so it does not track load.
+const MARK_FLOOR_MS = 250;
+// Least time to drain the job queue and record the reasons, after a run that went well.
+const DRAIN_FLOOR_MS = 20;
 /** The longest time-out Node's vm takes, 2^32 - 1 ms (about 50 days). */
 export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
 
@@ -329,21 +334,22 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  * then drains its job queue, which runs the handlers. Without it (the run already
  * failed, maybe on time) it runs no more of the script's jobs.
  *
- * Each step takes microseconds, so it gets at least SETTLE_FLOOR_MS even when the
- * budget is spent: a 1 ms limit can fire before it starts on a busy machine. It
- * runs script code only for a promise the script froze and whose prototype chain
- * has a `constructor` getter; if that never returns, this throws the timeout
- * error and the promises not yet marked can still reach the process.
+ * Each step takes microseconds, but the budget may be spent and a busy machine can
+ * pause the process for tens of milliseconds, so marking gets at least MARK_FLOOR_MS
+ * and draining at least DRAIN_FLOOR_MS. Marking runs script code only for a promise
+ * the script made non-extensible whose constructor or species lookup is a getter; if
+ * that never returns, this throws the timeout error and the promises not yet marked
+ * can still reach the process.
  */
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): { reasons: unknown[]; unhandled: number } {
   const reasons: unknown[] = [];
   const failed: unknown[] = [];
   if (typeof fn !== "function" || promises.length === 0) return { reasons, unhandled: 0 };
-  const timeout = () => Math.min(Math.max(SETTLE_FLOOR_MS, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
+  const timeout = (floor: number) => Math.min(Math.max(floor, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
   try {
     caller.call = [fn, promises, reasons, failed];
-    CALL.runInContext(caller, { timeout: timeout() });
-    if (read) DRAIN.runInContext(context, { timeout: timeout() });
+    CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) });
+    if (read) DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) });
   } catch (e) {
     throw isTimeout(e) ? clock.timedOut() : e;
   } finally {
