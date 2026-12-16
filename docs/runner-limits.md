@@ -17,7 +17,7 @@ Each run has one budget, `timeoutMs` (100 ms by default). Every call into the sc
 Two small overruns remain:
 
 - V8 stops a script between steps, not inside one built-in call. `new Array(1e7).fill(1.5)` in a loop ran 174 ms on a 100 ms budget.
-- Handling promises the script left rejected gets at least 20 ms per step (attaching handlers, then reading reasons) after the budget is spent, so they can be marked handled even after a time-out. It takes microseconds unless the script froze a promise and put a `constructor` getter on its prototype chain.
+- Handling promises the script left rejected still runs after the budget is spent, so they are marked handled even after a time-out: attaching the handlers gets at least 250 ms, reading the reasons at least 20 ms. It takes microseconds; the 250 ms is room for a busy machine that pauses the process, which with 20 ms let 55 of 4,500 timed-out runs under load leak their rejection. Only a getter the script hid on a promise's `constructor` or species can use it up (below).
 
 ## Thrown values
 
