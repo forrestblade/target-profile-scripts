@@ -124,7 +124,8 @@ const FIXED_CLOCK_PRELUDE = `
  * queues run before this returns and count against its time budget. A promise
  * the script leaves rejected with nothing to handle it is reported as the run's
  * error, and does not reach the process as an unhandled rejection, except for a
- * promise the script froze behind a `constructor` getter that never returns.
+ * promise the script made non-extensible whose constructor or species lookup throws,
+ * never returns or gives no constructor; that run fails (docs/runner-limits.md).
  *
  * Every object the script can reach is made inside its context, so no constructor
  * chain leads back to the host's Function and `process`. That closes the known path
@@ -301,7 +302,7 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // when the context's job queue is next drained. `then` reads the promise's
 // constructor, which a script could have made a getter; an own `constructor` of
 // undefined makes it use the built-in Promise without reading anything else. On a
-// frozen promise that cannot be added, and when the constructor lookup throws, the
+// non-extensible promise that cannot be added, and when the constructor lookup fails, the
 // promise stays unhandled and is counted in failed.
 const SETTLE = `(function (then, apply, define) {
   return function (promises, reasons, failed) {
@@ -359,8 +360,8 @@ function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, 
 }
 
 /**
- * The run's error when a promise could not be handled: the script froze it and looking up
- * its constructor threw. Whether it was rejected cannot be read without that lookup.
+ * The run's error when a promise could not be handled: the script made it non-extensible and
+ * looking up its constructor or species failed. Whether it was rejected cannot be read without that lookup.
  */
 function notHandled(name: string, count: number): Error {
   const what = count === 1 ? "a promise" : `${count} promises`;
