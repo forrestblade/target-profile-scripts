@@ -235,26 +235,42 @@ describe("runScript promise handling after a time-out", () => {
     expect(r?.error?.message).toBe("Script execution timed out after 100ms");
   });
 
-  it("gives marking and draining at least 250 ms when less of the budget is left", () => {
+  /** The time limit of each step settle runs: pin, mark and drain, in order. */
+  function stepTimeouts(source: string, timeoutMs: number): { result: RunResult; steps: [string, number | undefined][] } {
     const original = vm.Script.prototype.runInContext;
-    const timeouts: Record<string, number | undefined> = {};
-    let marked = false;
+    const steps: [string, number | undefined][] = [];
     const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
-      const marking = Array.isArray((context as { call?: unknown }).call);
+      const call = (context as { call?: unknown[] }).call;
       const timeout = typeof options === "object" ? options.timeout : undefined;
-      if (marking) timeouts.mark = timeout;
-      else if (marked && !("drain" in timeouts)) timeouts.drain = timeout;
-      if (marking) marked = true;
+      if (Array.isArray(call)) steps.push([call[5] === true ? "pin" : "mark", timeout]);
+      else if (steps.length > 0) steps.push(["drain", timeout]);
       return original.call(this, context, options);
     });
     try {
-      const r = runScript({ name: "s", source: "Promise.reject(new Error('gone')); return 1;" }, {}, createVisitorState(), { timeoutMs: 100 });
-      expect(r.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+      // Whatever runs after the three steps (describing a reason) is not settle's.
+      return { result: runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs }), steps: steps.slice(0, 3) };
     } finally {
       spy.mockRestore();
     }
-    expect(timeouts.mark).toBeGreaterThanOrEqual(250);
-    expect(timeouts.drain).toBeGreaterThanOrEqual(250);
+  }
+
+  it("pins, marks and drains with no time limit when every constructor took the pin", () => {
+    const { result, steps } = stepTimeouts("Promise.reject(new Error('gone')); return 1;", 100);
+    expect(result.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+    expect(steps).toEqual([
+      ["pin", undefined],
+      ["mark", undefined],
+      ["drain", undefined],
+    ]);
+  });
+
+  it("gives marking and draining at least 250 ms when a constructor could not be pinned", () => {
+    const { result, steps } = stepTimeouts("var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 100);
+    expect(result.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+    expect(steps.map(([step]) => step)).toEqual(["pin", "mark", "drain"]);
+    expect(steps[0][1]).toBeUndefined();
+    expect(steps[1][1]).toBeGreaterThanOrEqual(250);
+    expect(steps[2][1]).toBeGreaterThanOrEqual(250);
   });
 
   for (const step of ["mark", "drain"] as const) {
@@ -300,14 +316,16 @@ describe("runScript promise handling when Node reports a time-out after the step
   // Node's vm watchdog is a timer on a thread of its own. On a busy machine the process
   // can be paused after a step's work is done and before the watchdog is stopped; the
   // timer then fires and Node throws its time-out for work that finished. This stands
-  // in for that: the step runs, then Node's time-out error is thrown.
+  // in for that: the step runs, then Node's time-out error is thrown. Only a promise whose
+  // constructor could not be pinned (here a frozen one) gets steps with a time limit.
   function lateWatchdog(step: "mark" | "drain", source: string): RunResult {
     const original = vm.Script.prototype.runInContext;
     let marked = false;
     let fired = false;
     const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
-      const marking = Array.isArray((context as { call?: unknown }).call);
-      const draining = marked && !marking;
+      const call = (context as { call?: unknown[] }).call;
+      const marking = Array.isArray(call) && call[5] === false;
+      const draining = marked && !Array.isArray(call);
       const out = original.call(this, context, options);
       if (marking) marked = true;
       if (!fired && ((step === "mark" && marking) || (step === "drain" && draining))) {
@@ -325,19 +343,17 @@ describe("runScript promise handling when Node reports a time-out after the step
     }
   }
 
-  for (const step of ["mark", "drain"] as const) {
-    it(`keeps the value of a script that finished, after the ${step} step`, () => {
-      const r = lateWatchdog(step, "Promise.resolve(1); new Promise(function () {}); return 1;");
-      expect(r.error).toBeUndefined();
-      expect(r.value).toBe(1);
-    });
+  it("keeps the value of a script that finished, after the mark step", () => {
+    const r = lateWatchdog("mark", "var p = Promise.resolve(1); Object.freeze(p); new Promise(function () {}); return 1;");
+    expect(r.error).toBeUndefined();
+    expect(r.value).toBe(1);
+  });
 
-    it(`reports what the script left rejected, after the ${step} step`, async () => {
-      let r: RunResult | undefined;
-      expect(await countingLeaks(() => (r = lateWatchdog(step, "Promise.reject(new Error('gone')); return 1;")))).toBe(0);
-      expect(r?.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
-    });
-  }
+  it("reports what the script left rejected, after the mark step", async () => {
+    let r: RunResult | undefined;
+    expect(await countingLeaks(() => (r = lateWatchdog("mark", "var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;")))).toBe(0);
+    expect(r?.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+  });
 
   it("runs no then the script gave a promise's value after the promise was fulfilled", () => {
     // Handing that value on would queue a job that calls it, behind the runner's own last job.

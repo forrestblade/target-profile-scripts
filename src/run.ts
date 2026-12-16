@@ -301,48 +301,46 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // so it never reaches the process; the handlers run, and record the reasons, only
 // when the context's job queue is next drained. `then` reads the promise's
 // constructor, which a script could have made a getter; an own `constructor` of
-// undefined makes it use the built-in Promise without reading anything else. On a
-// non-extensible promise that cannot be added, and when the constructor lookup fails, the
-// promise stays unhandled and is counted in failed.
-// done[0] says every promise was gone through. When every constructor was pinned, the
-// queue holds only these handlers, which queue nothing (the fulfilment handler returns
-// undefined, never the script's value, which could be a thenable by now), and a last
-// job of a promise of our own sets done[1]: once it has run, the queue is empty.
-// done[2] says every constructor was pinned, so no script code ran while marking and
-// none can run while draining.
-const SETTLE = `(function (then, apply, define, P, freeze) {
+// undefined makes it use the built-in Promise without reading anything else.
+// Called twice. With `pin` it only sets that own constructor on each promise and
+// sets done[1] when every promise took it: Reflect.defineProperty on an ordinary
+// object with a descriptor of its own fields calls nothing and returns false on a
+// non-extensible promise or one whose constructor cannot be replaced. Without `pin`
+// it adds the handlers; when the lookup fails on a promise left unpinned, that promise
+// stays unhandled and is counted in failed. done[0] says every promise was gone through.
+// The fulfilment handler returns undefined, never the script's value, which could be a
+// thenable by now, so the handlers queue nothing (docs/runner-limits.md).
+const SETTLE = `(function (then, apply, define, freeze) {
   // define reads the descriptor's fields, inherited ones too: with no prototype, none is the script's.
   var unset = freeze({ __proto__: null, value: undefined, configurable: true });
   function ignore() {}
-  return function (promises, reasons, failed, done) {
-    var pinned = true;
-    for (var i = 0; i < promises.length; i++) {
-      try { define(promises[i], "constructor", unset); } catch (_) { pinned = false; }
+  return function (promises, reasons, failed, done, pin) {
+    var i;
+    if (pin) {
+      var pinned = true;
+      for (i = 0; i < promises.length; i++) if (!define(promises[i], "constructor", unset)) pinned = false;
+      done[1] = pinned;
+      return;
+    }
+    for (i = 0; i < promises.length; i++) {
       try { apply(then, promises[i], [ignore, function (r) { reasons[reasons.length] = r; }]); } catch (_) { failed[failed.length] = i; }
     }
-    if (pinned) {
-      var last = new P(function (resolve) { resolve(); });
-      define(last, "constructor", unset);
-      apply(then, last, [function () { done[1] = true; }]);
-    }
-    done[2] = pinned;
     done[0] = true;
   };
-})(Promise.prototype.then, Reflect.apply, Object.defineProperty, Promise, Object.freeze)`;
+})(Promise.prototype.then, Reflect.apply, Reflect.defineProperty, Object.freeze)`;
 
-// Calls a function under a time limit from a context of its own, so the script's
+// Calls a function, under a time limit if given, from a context of its own, so the script's
 // context does not drain its job queue afterwards, as it does after each runInContext.
 const caller = vm.createContext(Object.create(null));
-const CALL = new vm.Script("call[0](call[1], call[2], call[3], call[4])");
+const CALL = new vm.Script("call[0](call[1], call[2], call[3], call[4], call[5])");
 // Runs nothing, so the script's context drains its job queue and nothing else.
 const DRAIN = new vm.Script("void 0");
-// Least time to mark the promises handled, even with the budget spent. It runs our code
-// and at worst a getter the script hid; this bounds that getter. A process descheduled
-// past it would leave a rejection to reach the process, so it does not track load.
+// When a constructor could not be pinned, marking may run a getter the script hid and
+// gets a time limit: what is left of the budget, and at least this even with the budget
+// spent, so a paused process does not leave a rejection to reach the process.
 const MARK_FLOOR_MS = 250;
-// Least time to drain the job queue and record the reasons, after a run that went well.
-// It runs our handlers and at worst jobs a getter the script hid queued; this bounds
-// those. A process descheduled past it would time out a run that finished.
+// The same for draining, which may then run jobs that getter queued, after a run that
+// went well: a process paused past it would time out a run that finished.
 const DRAIN_FLOOR_MS = 250;
 /** The longest time-out Node's vm takes, 2^32 - 1 ms (about 50 days). */
 export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
@@ -354,38 +352,40 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  * then drains its job queue, which runs the handlers. Without it (the run already
  * failed, maybe on time) it runs no more of the script's jobs.
  *
- * Each step takes microseconds, but the budget may be spent and a busy machine can
- * pause the process for hundreds of milliseconds, so marking gets at least MARK_FLOOR_MS
- * and draining at least DRAIN_FLOOR_MS. Marking runs script code only for a promise
- * the script made non-extensible whose constructor or species lookup is a getter; if
- * that never returns, this throws the timeout error and the promises not yet marked
- * can still reach the process.
+ * When every promise's constructor was pinned, no script code can run in marking or
+ * draining (docs/runner-limits.md), so both run with no time limit: no watchdog thread,
+ * and a busy machine can neither time out a run that finished nor leave a rejection
+ * to reach the process.
  *
- * Node reports a time-out whenever its watchdog fired, also when the process was paused
- * after the step's work was done. A step whose work is known to be done is not timed out.
- * The floors are not the script's time: when a constructor could not be pinned, its code
- * may have run in them, and a run that ends past the budget then times out.
+ * Otherwise marking may run a getter the script hid, so both steps get what is left of the
+ * budget and at least their floor. If that getter never returns, this throws the timeout
+ * error and the promises not yet marked can still reach the process. Node reports a
+ * time-out whenever its watchdog fired, also when the process was paused after the work
+ * was done, so marking that went through every promise is not timed out. The floors are
+ * not the script's time: a run that ends past the budget then times out.
  */
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): { reasons: unknown[]; unhandled: number } {
   const reasons: unknown[] = [];
   const failed: unknown[] = [];
-  const done = [false, false, false];
+  const done = [false, false];
   if (typeof fn !== "function" || promises.length === 0) return { reasons, unhandled: 0 };
   const timeout = (floor: number) => Math.min(Math.max(floor, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
-  const step = (run: () => void, finished: () => boolean) => {
-    try {
-      run();
-    } catch (e) {
-      if (!isTimeout(e) || !finished()) throw e;
-    }
-  };
   try {
-    caller.call = [fn, promises, reasons, failed, done];
-    step(() => CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) }), () => done[0]);
-    if (read) step(() => DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) }), () => done[1]);
-    // The floors are room for a paused process, not for the script: when its code may have
-    // run here (a promise it made non-extensible), time past the budget is its own.
-    if (read && !done[2] && clock.elapsed() > clock.limitMs) throw clock.timedOut();
+    caller.call = [fn, promises, reasons, failed, done, true];
+    CALL.runInContext(caller);
+    caller.call[5] = false;
+    if (done[1]) {
+      CALL.runInContext(caller);
+      if (read) DRAIN.runInContext(context);
+    } else {
+      try {
+        CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) });
+      } catch (e) {
+        if (!isTimeout(e) || !done[0]) throw e;
+      }
+      if (read) DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) });
+      if (read && clock.elapsed() > clock.limitMs) throw clock.timedOut();
+    }
   } catch (e) {
     throw isTimeout(e) ? clock.timedOut() : e;
   } finally {
