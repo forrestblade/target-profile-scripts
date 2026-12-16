@@ -122,6 +122,40 @@ describe("runScript promise handling under the budget", () => {
     expect(r.durationMs).toBeLessThan(1_000);
   });
 
+  // A frozen fulfilled promise: the runner cannot pin its constructor, so script code runs
+  // while it marks the promises (a getter) or drains the queue (a job the species queued).
+  const spin = (ms: number) => `var t = Date.now(); while (Date.now() - t < ${ms}) {}`;
+  const unpinned = (getterMs: number, jobMs: number) =>
+    "var p = Promise.resolve(1); Object.freeze(p); var queued = false;" +
+    `function S(ex) { if (!queued) { queued = true; Promise.resolve().then(function () { ${spin(jobMs)} }); } return new Promise(ex); }` +
+    `var C = {}; C[Symbol.species] = S; Object.defineProperty(Promise.prototype, 'constructor', { get: function () { ${spin(getterMs)} return C; } });`;
+  const overruns: [string, string][] = [
+    [
+      "a constructor getter",
+      `var p = Promise.resolve(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { ${spin(200)} return Promise; } });`,
+    ],
+    ["a job its species queued", unpinned(0, 200)],
+    // The getter runs twice, once for the frozen promise and once inside S.
+    ["both", unpinned(110, 200)],
+  ];
+
+  for (const [what, source] of overruns) {
+    it(`times out a run whose own code went over the budget while its promises were handled: ${what}`, () => {
+      const state = createVisitorState();
+      const r = runScript({ name: "s", source: `${source} return 'kept';` }, {}, state, { timeoutMs: 100 });
+      expect(r.error?.message).toBe("Script execution timed out after 100ms");
+      expect(r.value).toBeUndefined();
+      expect(state.attributes.s).toBeUndefined();
+    });
+  }
+
+  it("keeps the value when that code stays inside the budget", () => {
+    const state = createVisitorState();
+    const r = runScript({ name: "s", source: `${unpinned(10, 20)} return 'kept';` }, {}, state, { timeoutMs: 1_000 });
+    expect(r.error).toBeUndefined();
+    expect(state.attributes.s).toBe("kept");
+  });
+
   it("counts the promises it could not handle", async () => {
     const source =
       "var p = Promise.reject(1), q = Promise.reject(2); Object.freeze(p); Object.freeze(q);" +
@@ -189,18 +223,56 @@ describe("runScript promise handling after a time-out", () => {
     expect(r?.error?.message).toBe("Script execution timed out after 100ms");
   });
 
-  it("reads the reasons when draining the job queue is slow and the budget is spent", () => {
-    // A job of the script's that takes 60 ms stands in for a machine that pauses the
-    // process while the queue drains; the run finished and is not timed out.
-    const source =
-      "var p = Promise.reject(1); Object.freeze(p);" +
-      "var queued = false;" +
-      "function S(ex) { if (!queued) { queued = true; Promise.resolve().then(function () { var t = Date.now(); while (Date.now() - t < 60) {} }); } return new Promise(ex); }" +
-      "var C = {}; C[Symbol.species] = S; Object.defineProperty(Promise.prototype, 'constructor', { get: function () { return C; } }); return 1;";
-    const r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 10 });
-    // With the budget spent, the reason itself cannot be read as text.
-    expect(r.error?.message).toMatch(/^script "s" left a promise rejected that nothing handled: /);
+  it("gives marking and draining at least 250 ms when less of the budget is left", () => {
+    const original = vm.Script.prototype.runInContext;
+    const timeouts: Record<string, number | undefined> = {};
+    let marked = false;
+    const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
+      const marking = Array.isArray((context as { call?: unknown }).call);
+      const timeout = typeof options === "object" ? options.timeout : undefined;
+      if (marking) timeouts.mark = timeout;
+      else if (marked && !("drain" in timeouts)) timeouts.drain = timeout;
+      if (marking) marked = true;
+      return original.call(this, context, options);
+    });
+    try {
+      const r = runScript({ name: "s", source: "Promise.reject(new Error('gone')); return 1;" }, {}, createVisitorState(), { timeoutMs: 100 });
+      expect(r.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(timeouts.mark).toBeGreaterThanOrEqual(250);
+    expect(timeouts.drain).toBeGreaterThanOrEqual(250);
   });
+
+  for (const step of ["mark", "drain"] as const) {
+    it(`keeps the value when the process is paused past the budget while it ${step}s`, () => {
+      // A wait in the runner's own code, after the step, stands in for a machine pause:
+      // no script code runs in it, so the time is not the script's.
+      const original = vm.Script.prototype.runInContext;
+      let marked = false;
+      const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
+        const marking = Array.isArray((context as { call?: unknown }).call);
+        const out = original.call(this, context, options);
+        if ((step === "mark" && marking) || (step === "drain" && marked && !marking)) {
+          const t = Date.now();
+          while (Date.now() - t < 150) {}
+        }
+        if (marking) marked = true;
+        return out;
+      });
+      const state = createVisitorState();
+      try {
+        const r = runScript({ name: "s", source: "Promise.resolve(1); return 'kept';" }, {}, state, { timeoutMs: 100 });
+        expect(r.error).toBeUndefined();
+        expect(r.value).toBe("kept");
+        expect(r.durationMs).toBeGreaterThan(100);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(state.attributes.s).toBe("kept");
+    });
+  }
 
   it("gives a constructor getter that never returns a bounded time once the budget is spent", async () => {
     const source =

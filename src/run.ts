@@ -308,6 +308,8 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // queue holds only these handlers, which queue nothing (the fulfilment handler returns
 // undefined, never the script's value, which could be a thenable by now), and a last
 // job of a promise of our own sets done[1]: once it has run, the queue is empty.
+// done[2] says every constructor was pinned, so no script code ran while marking and
+// none can run while draining.
 const SETTLE = `(function (then, apply, define, P) {
   function ignore() {}
   return function (promises, reasons, failed, done) {
@@ -321,6 +323,7 @@ const SETTLE = `(function (then, apply, define, P) {
       define(last, "constructor", { value: undefined, configurable: true });
       apply(then, last, [function () { done[1] = true; }]);
     }
+    done[2] = pinned;
     done[0] = true;
   };
 })(Promise.prototype.then, Reflect.apply, Object.defineProperty, Promise)`;
@@ -358,11 +361,13 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  *
  * Node reports a time-out whenever its watchdog fired, also when the process was paused
  * after the step's work was done. A step whose work is known to be done is not timed out.
+ * The floors are not the script's time: when a constructor could not be pinned, its code
+ * may have run in them, and a run that ends past the budget then times out.
  */
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): { reasons: unknown[]; unhandled: number } {
   const reasons: unknown[] = [];
   const failed: unknown[] = [];
-  const done = [false, false];
+  const done = [false, false, false];
   if (typeof fn !== "function" || promises.length === 0) return { reasons, unhandled: 0 };
   const timeout = (floor: number) => Math.min(Math.max(floor, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
   const step = (run: () => void, finished: () => boolean) => {
@@ -376,6 +381,9 @@ function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, 
     caller.call = [fn, promises, reasons, failed, done];
     step(() => CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) }), () => done[0]);
     if (read) step(() => DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) }), () => done[1]);
+    // The floors are room for a paused process, not for the script: when its code may have
+    // run here (a promise it made non-extensible), time past the budget is its own.
+    if (read && !done[2] && clock.elapsed() > clock.limitMs) throw clock.timedOut();
   } catch (e) {
     throw isTimeout(e) ? clock.timedOut() : e;
   } finally {
