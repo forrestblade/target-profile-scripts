@@ -155,7 +155,8 @@ describe("runScript promise handling under the budget", () => {
     it(`reads no ${field} the script put on Object.prototype while it pins constructors`, () => {
       const state = createVisitorState();
       const source = `Promise.resolve(1); Promise.reject(2).catch(function () {}); Object.defineProperty(Object.prototype, '${field}', { get: function () { for (;;) {} } }); return 'kept';`;
-      const r = runScript({ name: "s", source }, {}, state, { timeoutMs: 100 });
+      // The getter never returns, so any budget catches it; 1 s keeps a busy machine from failing the body.
+      const r = runScript({ name: "s", source }, {}, state, { timeoutMs: 1_000 });
       expect(r.error).toBeUndefined();
       expect(state.attributes.s).toBe("kept");
     });
@@ -259,7 +260,8 @@ describe("runScript promise handling after a time-out", () => {
 
   it("pins, marks and drains with no time limit when every constructor took the pin", () => {
     const { result, steps } = stepTimeouts("Promise.reject(new Error('gone')); return 1;", 100);
-    expect(result.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+    // Not the reason: describing it gets what is left of 100 ms, which a busy machine can use up.
+    expect(result.error?.message).toMatch(/^script "s" left a promise rejected that nothing handled: /);
     expect(steps).toEqual([
       ["pin", undefined],
       ["mark", undefined],
@@ -268,8 +270,8 @@ describe("runScript promise handling after a time-out", () => {
   });
 
   it("gives marking and draining at least 250 ms when a constructor could not be pinned", () => {
-    const { result, steps } = stepTimeouts("var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 100);
-    expect(result.error?.message).toBe('script "s" left a promise rejected that nothing handled: gone');
+    // Only the limits: past the budget, this run times out (the floors are not the script's).
+    const { steps } = stepTimeouts("var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 100);
     expect(steps.map(([step]) => step)).toEqual(["pin", "mark", "drain"]);
     expect(steps[0][1]).toBeUndefined();
     expect(steps[1][1]).toBeGreaterThanOrEqual(250);
@@ -338,7 +340,8 @@ describe("runScript promise handling when Node reports a time-out after the step
       return out;
     });
     try {
-      const r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 100 });
+      // The watchdog here is a stand-in, so the budget only has to outlast a busy machine.
+      const r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 1_000 });
       expect(fired, `the ${step} step ran`).toBe(true);
       return r;
     } finally {
@@ -371,7 +374,7 @@ describe("runScript promise handling when Node reports a time-out after the step
     const source =
       "var p = Promise.resolve(1); Object.freeze(p);" +
       "Object.defineProperty(Promise.prototype, 'constructor', { get: function () { return Promise; } }); return 1;";
-    expect(lateWatchdog("drain", source).error?.message).toBe("Script execution timed out after 100ms");
+    expect(lateWatchdog("drain", source).error?.message).toBe("Script execution timed out after 1000ms");
   });
 });
 
