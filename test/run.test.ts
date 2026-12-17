@@ -121,8 +121,8 @@ describe("runScript", () => {
 
   it("does not hang on a thrown value whose getter never returns", () => {
     // The getter spends the whole budget; it must be long enough that the body itself, which
-    // took up to 60 ms to start on a busy machine, finishes first.
-    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 400 });
+    // took over 300 ms on a loaded Linux VM, finishes first.
+    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 1_000 });
     expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
   });
 
@@ -399,14 +399,15 @@ describe("runScript promises a script leaves rejected", () => {
   });
 
   it("does not hang on a rejection reason that cannot be read", () => {
-    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 400);
+    // The getter spends the budget; 1 s lets the body finish first on a busy machine.
+    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 1_000);
     expect(result.error?.message).toBe('script "late" left a promise rejected that nothing handled: Script threw a value that cannot be read as text');
   });
 
   it("names a reason that is a primitive without the script's help", () => {
     // String is the script's to replace; a number, string, boolean, bigint or symbol reads the
     // same in this realm, so its text needs no call into the script and no budget left.
-    const { result } = run("String = function () { for (;;) {} }; Promise.reject(7); Promise.reject(Symbol('s')); return 1;", 400);
+    const { result } = run("String = function () { for (;;) {} }; Promise.reject(7); Promise.reject(Symbol('s')); return 1;");
     expect(result.error?.message).toBe('script "late" left 2 promises rejected that nothing handled; the first: 7');
   });
 
@@ -419,7 +420,7 @@ describe("runScript promises a script leaves rejected", () => {
   });
 
   it("handles a rejection even when the script hid Promise's constructor behind a getter", () => {
-    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;", 400);
+    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;");
     expect(result.error?.message).toMatch(/rejected that nothing handled: 1$/);
   });
 
@@ -520,18 +521,20 @@ describe("runScript time budget", () => {
 
   it("does not count the runner's own setup against the script", () => {
     // Putting the sandbox objects in a fresh context can be slow on a busy machine; the
-    // script still gets its whole budget. Slow that step down by 300 ms, nothing else.
+    // script still gets its whole budget. Slow that step down past the whole budget, nothing
+    // else; 1 s gives the body room on a busy machine.
+    const budget = 1_000;
     const run = vm.runInContext;
     const spy = vi.spyOn(vm, "runInContext").mockImplementation((code, ...rest) => {
       const out = run(code, ...rest);
       if (code.startsWith("[JSON.stringify,")) {
         const t = performance.now();
-        while (performance.now() - t < 300) {}
+        while (performance.now() - t < budget + 100) {}
       }
       return out;
     });
     try {
-      const r = runScript({ name: "quick", source: "return 1;" }, {}, createVisitorState(), { timeoutMs: 200 });
+      const r = runScript({ name: "quick", source: "return 1;" }, {}, createVisitorState(), { timeoutMs: budget });
       expect(spy).toHaveBeenCalled();
       expect(r.error).toBeUndefined();
       expect(r.value).toBe(1);

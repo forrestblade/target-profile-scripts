@@ -245,15 +245,21 @@ describe("main", () => {
     it("reports a return value that cannot be stored instead of crashing, in every output mode", () => {
       const bad = file("badjson.js", "return { toJSON: function () { throw new Error('nope'); } };\n");
       const hang = file("hang.js", "return { get x() { for (;;) {} } };\n");
-      for (const script of [bad, hang]) {
-        const plain = targetPs("run", script, visitCount, "--requests", requests, "--timeout", "300");
+      const one = file("one.json", '[{"mbox":{"name":"a"}}]');
+      // bad never spends its budget, so it gets the roomy one. hang spends it on each run; 1 s
+      // lets the body finish first on a busy machine, and one request keeps that to 3 s.
+      for (const [script, budget] of [
+        [bad, String(roomy.timeoutMs)],
+        [hang, "1000"],
+      ]) {
+        const plain = targetPs("run", script, visitCount, "--requests", one, "--timeout", budget);
         expect(plain.code).toBe(1);
         expect(plain.stdout).toMatch(/-> ERROR returned value cannot be stored: /);
         expect(plain.stdout.split("\n").at(-1)).toBe('final user.*: {"visitCount":1}');
-        const json = targetPs("run", script, visitCount, "--requests", requests, "--json", "--timeout", "300");
+        const json = targetPs("run", script, visitCount, "--requests", one, "--json", "--timeout", budget);
         expect(json.code).toBe(1);
         expect(JSON.parse(json.stdout)).toEqual({ visitCount: 1 });
-        const table = targetPs("run", script, "--requests", requests, "--table", "--timeout", "300");
+        const table = targetPs("run", script, "--requests", one, "--table", "--timeout", budget);
         expect(table.code).toBe(1);
         expect(table.stderr).toMatch(/^#1 \w+: returned value cannot be stored: /);
       }
