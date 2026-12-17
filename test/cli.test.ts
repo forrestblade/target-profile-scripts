@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -155,5 +155,79 @@ describe("CLI", () => {
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('target-ps: script "hang" did not stop at its 100 ms time limit; stopped it');
+  });
+});
+
+// The children of a process that run src/cli.ts (tsx starts an esbuild child too), and whether a
+// process is still running (a zombie is not), from /proc on Linux (slim containers have no ps)
+// and from ps elsewhere.
+function cliChildrenOf(pid: number): number[] {
+  if (existsSync("/proc/self/stat")) {
+    return readdirSync("/proc")
+      .filter((d) => /^[0-9]+$/.test(d))
+      .filter((d) => {
+        try {
+          return procStat(Number(d))[1] === String(pid) && readFileSync(`/proc/${d}/cmdline`, "utf8").includes("src/cli.ts");
+        } catch {
+          return false;
+        }
+      })
+      .map(Number);
+  }
+  return execFileSync("ps", ["-A", "-o", "pid=,ppid=,args="], { encoding: "utf8" })
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, ppid, ...args]) => Number(ppid) === pid && args.join(" ").includes("src/cli.ts"))
+    .map(([child]) => Number(child));
+}
+// State and parent pid from /proc/<pid>/stat; the name before them can hold spaces and parentheses.
+const procStat = (pid: number) => readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "").split(" ");
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const state = existsSync("/proc/self/stat") ? procStat(pid)[0] : execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim();
+    return !state.startsWith("Z");
+  } catch {
+    return false;
+  }
+}
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The command runs scripts in a child process; a parent stopped from outside must take it along,
+// or a script whose time limit Node lost runs on for good. Not on Windows, which has no such signals.
+describe.skipIf(process.platform === "win32")("CLI stopped from outside", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+  const loop = join(tmp, "loop.js");
+  writeFileSync(loop, "for (;;) {}\n");
+  const requests = join(tmp, "requests.json");
+  writeFileSync(requests, JSON.stringify([{ mbox: { name: "home" } }]));
+
+  it.each(["SIGTERM", "SIGHUP"] as const)("takes the child along when stopped by %s", { timeout: 30_000 }, async (signal) => {
+    const parent = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "run", loop, "--requests", requests, "--timeout", "600000"], { cwd, stdio: "ignore" });
+    const exited = new Promise<number | null>((resolve) => parent.on("exit", (code) => resolve(code)));
+    let children: number[] = [];
+    let alive = true;
+    try {
+      for (let i = 0; i < 200 && children.length === 0; i++) {
+        await sleep(100);
+        children = cliChildrenOf(parent.pid as number);
+      }
+      expect(children).toHaveLength(1);
+      parent.kill(signal);
+      expect(await exited).toBe(1);
+      for (let i = 0; i < 50 && alive; i++) {
+        await sleep(100);
+        alive = running(children[0]);
+      }
+    } finally {
+      for (const pid of [parent.pid as number, ...children]) if (running(pid)) process.kill(pid, "SIGKILL");
+    }
+    expect(alive, `child ${children[0]} still running after the parent got ${signal}`).toBe(false);
   });
 });
