@@ -57,6 +57,8 @@ if (!isChild && process.argv.slice(2).includes("run")) {
   }
   child.on("exit", (code, signal) => {
     watcher.clear();
+    // A stop handler re-raises its signal right after killing the child, which ends this process
+    // before this runs; the guard matters only if that re-raise is ever delayed or fails.
     if (stopping) return;
     if (killed || !signal) {
       process.exitCode = killed ? 1 : (code ?? 1);
