@@ -23,6 +23,7 @@ if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
     env: { ...process.env, [CHILD]: "1" },
   });
   let killed = false;
+  let stopping = false;
   // Node can lose a script's time limit for good (src/hardstop.ts); the child says when each
   // call with a limit starts and ends, and this kills it when one outlives its limit.
   const watcher = hardStop((name, timeoutMs) => {
@@ -34,11 +35,12 @@ if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
   // A stuck child would outlive a parent stopped from outside. Ctrl-C in a terminal signals
   // both, but a supervisor may signal this process alone. After killing the child this process
   // ends by the same signal, as the command did when it ran in one process. Every signal that
-  // ends Node by default is here except SIGKILL, which cannot be caught, and SIGSEGV, SIGBUS,
-  // SIGFPE, SIGILL, SIGABRT, SIGTRAP, SIGSYS and SIGPROF, which report a fault or serve a
-  // profiler or debugger, and which Node advises against catching.
+  // ends Node by default is here except SIGKILL, which cannot be caught, the ones that report a
+  // crash (SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTRAP, SIGSYS; Node's docs call a
+  // listener for the first four unsafe) and SIGPROF, which profilers use.
   for (const signal of STOP_SIGNALS) {
     process.once(signal, () => {
+      stopping = true;
       child.kill("SIGKILL");
       try {
         process.kill(process.pid, signal);
@@ -48,9 +50,22 @@ if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
       }
     });
   }
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     watcher.clear();
-    process.exitCode = killed ? 1 : (code ?? 1);
+    if (stopping) return;
+    if (killed || !signal) {
+      process.exitCode = killed ? 1 : (code ?? 1);
+      return;
+    }
+    // Ended from outside (an out-of-memory killer, a user): say so, and end by the same signal
+    // as the command did when it ran in one process.
+    console.error(`target-ps: the process running the scripts was ended by ${signal} from outside`);
+    process.removeAllListeners(signal);
+    try {
+      process.kill(process.pid, signal);
+    } catch {
+      process.exitCode = 128 + (constants.signals[signal] ?? 0);
+    }
   });
 } else {
   if (process.env[CHILD] === "1") {
