@@ -3,8 +3,7 @@ import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { runScript, scriptWatch, type RequestInput, type RunResult } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
-
-const roomy = { timeoutMs: 2_000 };
+import { roomy } from "./helpers.js";
 const run = (source: string, request: RequestInput = {}, state = createVisitorState()) => runScript({ name: "s", source }, request, state, roomy);
 
 /** Runs with process-level unhandled rejections counted instead of reported, and returns the count. */

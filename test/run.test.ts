@@ -4,10 +4,10 @@ import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runScript } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
-
 // For tests about what an error says: the default 100 ms budget also pays for describing
-// the error, and a busy machine with coverage on can spend that before the description.
-const roomy = { timeoutMs: 2_000 };
+// the error, and a busy machine can spend even 2 s before the description (2.4 s once, the
+// first run in a fresh worker on half a CPU, 2026-12-17).
+import { roomy } from "./helpers.js";
 
 const docsFrequency = {
   name: "frequency",
@@ -231,8 +231,8 @@ describe("runScript on a script that pins the runner's slots on its global", () 
 });
 
 describe("runScript return values", () => {
-  // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 300 ms.
-  const run = (source: string, timeoutMs = 2_000) => {
+  // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 1 s.
+  const run = (source: string, timeoutMs = roomy.timeoutMs) => {
     const state = createVisitorState({ bad: "keep" });
     return { result: runScript({ name: "bad", source }, {}, state, { timeoutMs }), state };
   };
@@ -364,7 +364,7 @@ function noLeakedRejections() {
 describe("runScript promises a script leaves rejected", () => {
   noLeakedRejections();
 
-  const run = (source: string, timeoutMs = 2_000) => {
+  const run = (source: string, timeoutMs = roomy.timeoutMs) => {
     const state = createVisitorState({ late: "keep" });
     return { result: runScript({ name: "late", source }, {}, state, { timeoutMs }), state };
   };
