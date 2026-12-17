@@ -41,7 +41,8 @@ if (!isChild && process.argv.slice(2).includes("run")) {
   // ends by the same signal, as the command did when it ran in one process. Every signal that
   // ends Node by default is here except SIGKILL, which cannot be caught, the ones that report a
   // crash (SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTRAP, SIGSYS; Node's docs call a
-  // listener for the first four unsafe) and SIGPROF, which profilers use.
+  // listener for the first four unsafe), SIGPROF, which profilers use, and on macOS SIGEMT,
+  // which Node does not know, so it cannot be listened for.
   for (const signal of STOP_SIGNALS) {
     process.once(signal, () => {
       stopping = true;
