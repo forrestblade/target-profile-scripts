@@ -143,6 +143,23 @@ export function runScript(
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > VM_TIMEOUT_MAX_MS) {
     throw new RangeError(`timeoutMs needs a whole number of milliseconds from 1 to ${VM_TIMEOUT_MAX_MS}, got ${String(timeoutMs)}`);
   }
+  scriptWatch.start?.(script.name, timeoutMs);
+  try {
+    return run(script, request, state, timeoutMs);
+  } finally {
+    scriptWatch.end?.();
+  }
+}
+
+/**
+ * Told when each script starts and ends. Node can lose a time limit for good
+ * (docs/runner-limits.md), and nothing on the thread that runs the script can stop it
+ * then; the command line runs on a worker thread and its main thread uses this to stop
+ * the worker. Not exported from the package.
+ */
+export const scriptWatch: { start?: (name: string, timeoutMs: number) => void; end?: () => void } = {};
+
+function run(script: ProfileScript, request: RequestInput, state: VisitorState, timeoutMs: number): RunResult {
   const sandbox = createSandbox(script.name, request, state);
   // afterEvaluate gives the context its own promise job queue, drained at the end
   // of each runInContext and so under its time limit. On the shared queue a
