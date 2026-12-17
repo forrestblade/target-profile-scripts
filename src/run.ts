@@ -616,6 +616,9 @@ function forget(context: vm.Context, slot: string): void {
  */
 function toError(e: unknown, context: vm.Context, clock: Budget): Error {
   if (ours(e)) return e;
+  // A primitive reads the same in this realm and runs none of the script's code, so it needs
+  // no budget: the script's String may be replaced, and the budget may be spent.
+  if (e === null || (typeof e !== "object" && typeof e !== "function")) return new Error(String(e));
   // A name the script cannot guess or have made read-only, as in storable.
   const slot = `__tps_${randomUUID().replaceAll("-", "")}`;
   let described: unknown[] = [];

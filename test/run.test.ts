@@ -110,6 +110,8 @@ describe("runScript", () => {
     expect(run("throw { toString: function () { throw 1; } };").error?.message).toBe("Script threw a value that cannot be read as text");
     expect(run("throw { get message() { throw 1; } };").error?.message).toBe("[object Object]");
     expect(run("throw { message: 'm', name: 'Custom' };").error).toMatchObject({ message: "m", name: "Custom" });
+    expect(run("String = function () { for (;;) {} }; throw 5;").error?.message).toBe("5");
+    expect(run("String = function () { for (;;) {} }; throw Symbol('s');").error?.message).toBe("Symbol(s)");
   });
 
   it("does not hang on a thrown value whose getter never returns", () => {
@@ -387,6 +389,13 @@ describe("runScript promises a script leaves rejected", () => {
   it("does not hang on a rejection reason that cannot be read", () => {
     const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 400);
     expect(result.error?.message).toBe('script "late" left a promise rejected that nothing handled: Script threw a value that cannot be read as text');
+  });
+
+  it("names a reason that is a primitive without the script's help", () => {
+    // String is the script's to replace; a number, string, boolean, bigint or symbol reads the
+    // same in this realm, so its text needs no call into the script and no budget left.
+    const { result } = run("String = function () { for (;;) {} }; Promise.reject(7); Promise.reject(Symbol('s')); return 1;", 400);
+    expect(result.error?.message).toBe('script "late" left 2 promises rejected that nothing handled; the first: 7');
   });
 
   it("keeps a thrown error first and still absorbs the rejection", () => {
