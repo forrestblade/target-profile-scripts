@@ -14,14 +14,15 @@ Steps 1 to 4 go through a pull request on GitHub; nothing is pushed to `main` di
 
 Agent work lives on local `agent/<topic>` branches in a straight line, each one starting where an earlier one ends. The pull request goes out from the top one, the branch that contains all the others; a pull request from any branch below it leaves out the commits above it. Find it rather than trusting a name written here, because new agent work moves it:
 
-    top=$(git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r b; do
-      git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r o; do
+    refs() { git for-each-ref --format='%(refname:short)' refs/heads/agent/ | grep -vx agent/tps-flakes; }
+    top=$(refs | while read -r b; do
+      refs | while read -r o; do
         git merge-base --is-ancestor "$o" "$b" || echo missing
       done | grep -q missing || echo "$b"
     done | head -n 1)
     echo "top: ${top:-none}"
 
-`top: none` means one branch forked off the line; sort it out before going on. Works in zsh and bash. Push that branch under its own name and open a pull request into `main`, or move an open one there:
+`agent/tps-flakes` is left out on purpose: it is a side branch whose changes were ported onto the line under the same subjects (`git cherry` still lists three of them, because the port changed them), so counting it would always print `top: none`. `top: none` means another branch forked off the line; sort it out before going on. Works in zsh and bash. Push that branch under its own name and open a pull request into `main`, or move an open one there:
 
     git push origin "$top:refs/heads/$top"
     gh pr create --repo forrestblade/target-profile-scripts --base main --head "$top" --title "..." --body-file notes.md
