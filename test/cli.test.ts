@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,25 +202,30 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // The command runs scripts in a child process; a parent stopped from outside must take it along,
 // or a script whose time limit Node lost runs on for good. Ctrl-C in a terminal signals both,
 // but a supervisor may send SIGINT to the parent alone. Not on Windows, which has no such signals.
-describe.skipIf(process.platform === "win32")("CLI stopped from outside", () => {
+const stopSignals = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
+describe.skipIf(process.platform === "win32").concurrent("CLI stopped from outside", () => {
   const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
   const loop = join(tmp, "loop.js");
   writeFileSync(loop, "for (;;) {}\n");
-  const requests = join(tmp, "requests.json");
-  writeFileSync(requests, JSON.stringify([{ mbox: { name: "home" } }]));
 
-  it.each(["SIGTERM", "SIGHUP", "SIGINT"] as const)("takes the child along when stopped by %s", { timeout: 30_000 }, async (signal) => {
+  it.each(stopSignals)("takes the child along when stopped by %s", { timeout: 60_000 }, async (signal) => {
+    // The requests come through a named pipe, which the child reads last before the script
+    // runs, so the signal is sent once the script is running. Sent earlier, it reaches a child
+    // that is still starting, which then ends by itself when the parent is gone.
+    const requests = join(tmp, `requests-${signal}`);
+    execFileSync("mkfifo", [requests]);
     const parent = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "run", loop, "--requests", requests, "--timeout", "600000"], { cwd, stdio: "ignore" });
     const exited = new Promise<[number | null, string | null]>((resolve) => parent.on("exit", (code, sig) => resolve([code, sig])));
     let children: number[] = [];
     let alive = true;
     try {
-      for (let i = 0; i < 200 && children.length === 0; i++) {
-        await sleep(100);
-        children = cliChildrenOf(parent.pid as number);
-      }
+      // Opening a pipe to write waits until the child opens it to read.
+      await writeFile(requests, JSON.stringify([{ mbox: { name: "home" } }]));
+      children = cliChildrenOf(parent.pid as number);
       expect(children).toHaveLength(1);
+      await sleep(1_000);
+      expect(running(children[0]), "child gone before the signal").toBe(true);
       parent.kill(signal);
       // Ends by the same signal, as the command did when it ran in one process.
       expect(await exited).toEqual([null, signal]);
