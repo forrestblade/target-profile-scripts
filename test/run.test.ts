@@ -476,29 +476,46 @@ describe("runScript on a frozen promise with a constructor getter that throws", 
 
 describe("runScript time budget", () => {
   noLeakedRejections();
-  // Spend half the budget in the body, then hang in the next stage. One budget means the
-  // whole run ends near 600 ms; a budget per stage (the old behaviour) ends past 900 ms.
-  // The 300 ms left after the body is room for a busy machine, where starting the body
-  // alone took up to 60 ms.
+  // Spend 300 ms of a 1 s budget in the body, then hang in the next stage. With one budget that
+  // stage gets what is left, at most 700 ms; with a budget per stage (the old behaviour) it got
+  // the whole 1 s again. The limits Node is given are checked, not the run's time, which a busy
+  // machine stretches; the 700 ms left after the body are its room to pause there.
   const busy = "var t = Date.now(); while (Date.now() - t < 300) {}";
-  const run = (source: string) => runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 600 });
+  const run = (source: string) => {
+    const limits: number[] = [];
+    const original = vm.runInContext;
+    const spy = vi.spyOn(vm, "runInContext").mockImplementation((code, context, options) => {
+      if (typeof options === "object" && options.timeout !== undefined) limits.push(options.timeout);
+      return original(code, context, options);
+    });
+    try {
+      return { r: runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 1_000 }), limits };
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const oneBudget = (limits: number[]) => {
+    // The body first, then at least one more step.
+    expect(limits.length).toBeGreaterThan(1);
+    expect(limits[limits.length - 1]).toBeLessThanOrEqual(700);
+  };
 
   it("counts reading the return value against the same budget", () => {
-    const r = run("return { toJSON: function () { for (;;) {} } };");
-    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 600ms");
-    expect(r.durationMs).toBeLessThan(800);
+    const { r, limits } = run("return { toJSON: function () { for (;;) {} } };");
+    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 1000ms");
+    oneBudget(limits);
   });
 
   it("counts describing a thrown value against the same budget", () => {
-    const r = run("throw { get message() { for (;;) {} } };");
+    const { r, limits } = run("throw { get message() { for (;;) {} } };");
     expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(r.durationMs).toBeLessThan(800);
+    oneBudget(limits);
   });
 
   it("counts reading a rejection reason against the same budget", () => {
-    const r = run("Promise.reject({ get message() { for (;;) {} } });");
+    const { r, limits } = run("Promise.reject({ get message() { for (;;) {} } });");
     expect(r.error?.message).toMatch(/cannot be read as text$/);
-    expect(r.durationMs).toBeLessThan(800);
+    oneBudget(limits);
   });
 
   it("does not count the runner's own setup against the script", () => {
