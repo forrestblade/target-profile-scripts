@@ -7,7 +7,7 @@ import { main } from "./command.js";
 // once instead, without reading the rejected value, which is script code.
 let rejected = false;
 process.on("unhandledRejection", () => {
-  if (!rejected) console.error("tps: a script left a rejected promise that nothing handled");
+  if (!rejected) console.error("target-ps: a script left a rejected promise that nothing handled");
   rejected = true;
   process.exitCode = 1;
 });

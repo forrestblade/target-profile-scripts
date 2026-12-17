@@ -37,7 +37,8 @@
     "./scripts/*": "./scripts/*"
   },
   "bin": {
-    "tps": "./dist/cli.js"
+    "target-ps": "./dist/cli.js",
+    "target-profile-scripts": "./dist/cli.js"
   },
   "scripts": {
     "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",

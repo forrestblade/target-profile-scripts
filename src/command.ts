@@ -5,11 +5,11 @@ import { loadScript } from "./load.js";
 import { type RequestInput, VM_TIMEOUT_MAX_MS as MAX_TIMEOUT_MS } from "./run.js";
 import { simulate, type Simulation } from "./simulate.js";
 
-const USAGE = `tps: Adobe Target profile scripts, locally
+const USAGE = `target-ps: Adobe Target profile scripts, locally
 
-  tps lint <script.js>...                 check scripts against Target's limits (exit 1 on errors)
-  tps run <script.js>... --requests f.json  replay a JSON array of requests through the scripts
-  tps --help | --version
+  target-ps lint <script.js>...                 check scripts against Target's limits (exit 1 on errors)
+  target-ps run <script.js>... --requests f.json  replay a JSON array of requests through the scripts
+  target-ps --help | --version
 
 Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, crs, now }
@@ -142,7 +142,7 @@ function fmt(p: Problem): string {
 
 function cmdLint(files: string[], io: Output): number {
   if (files.length === 0) {
-    io.err(`tps: lint needs at least one script file\n${USAGE}`);
+    io.err(`target-ps: lint needs at least one script file\n${USAGE}`);
     return 2;
   }
   const scripts = readScripts(files);
@@ -164,7 +164,7 @@ function cmdLint(files: string[], io: Output): number {
 
 function cmdRun(io: Output, files: string[], requestsFile: string | undefined, json: boolean, asTable: boolean, lifetime?: string, timeout?: string): number {
   if (files.length === 0 || !requestsFile) {
-    io.err(`tps: run needs ${files.length === 0 ? "at least one script file" : "--requests <file>"}\n${USAGE}`);
+    io.err(`target-ps: run needs ${files.length === 0 ? "at least one script file" : "--requests <file>"}\n${USAGE}`);
     return 2;
   }
   if (json && asTable) throw new InputError("choose --json or --table, not both");
@@ -256,7 +256,7 @@ function joinNegativeValues(argv: string[]): string[] {
   return out;
 }
 
-/** Runs `tps` with these arguments and returns the exit code. */
+/** Runs `target-ps` with these arguments and returns the exit code. */
 export function main(argv: string[], io: Output = consoleOutput): number {
   let parsed;
   try {
@@ -274,7 +274,7 @@ export function main(argv: string[], io: Output = consoleOutput): number {
       },
     });
   } catch (err) {
-    io.err(`tps: ${optionProblem(err as Error & { code?: string })}\n${USAGE}`);
+    io.err(`target-ps: ${optionProblem(err as Error & { code?: string })}\n${USAGE}`);
     return 2;
   }
   const { values, positionals } = parsed;
@@ -294,7 +294,7 @@ export function main(argv: string[], io: Output = consoleOutput): number {
   } catch (err) {
     if (err instanceof InputError) {
       // One line, even when Node's message has a line break in it (JSON.parse quotes the input).
-      io.err(`tps: ${err.message.replace(/\s*\n\s*/g, " ")}`);
+      io.err(`target-ps: ${err.message.replace(/\s*\n\s*/g, " ")}`);
       return 2;
     }
     throw err;
@@ -303,6 +303,6 @@ export function main(argv: string[], io: Output = consoleOutput): number {
     io.err(USAGE);
     return 2;
   }
-  io.err(`tps: unknown command: ${command}\n${USAGE}`);
+  io.err(`target-ps: unknown command: ${command}\n${USAGE}`);
   return 2;
 }

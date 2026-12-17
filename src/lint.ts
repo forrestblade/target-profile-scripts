@@ -138,9 +138,9 @@ const NULL_MISSING = "it is null when not set. Copy it to a variable with a fall
 
 /**
  * The readers whose value can be missing, each with why: the param readers, whose value for a
- * missing name Adobe does not document (tps gives ""); the getters documented to give null;
+ * missing name Adobe does not document (the runtime gives ""); the getters documented to give null;
  * user.getLocal before user.setLocal has stored the value (Adobe's own user.recency example
- * checks it); and user.header for a header the request did not send (tps gives null).
+ * checks it); and user.header for a header the request did not send (the runtime gives null).
  */
 const MAYBE_MISSING: Record<string, Record<string, string>> = {
   mbox: { param: PARAM_MISSING },

@@ -10,7 +10,7 @@ Requires Node 22.12+, 24 or 26.
 
     npm install --save-dev target-profile-scripts
 
-The package ships the compiled library, the `tps` command and the `scripts/` folder, so `node_modules/target-profile-scripts/scripts/*.js` can be linted, replayed or copied into Target. Inside the project, `npx tps` runs this package's command. Outside a project, `npx tps` would fetch an unrelated npm package that is also called `tps`; use `npx --package target-profile-scripts tps` there.
+The package ships the compiled library, the `target-ps` command and the `scripts/` folder, so `node_modules/target-profile-scripts/scripts/*.js` can be linted, replayed or copied into Target. The command is also installed under the package's name, `target-profile-scripts`. Inside the project, `npx target-ps` runs it. Outside a project, `npx target-profile-scripts` fetches the package and runs it, since npx runs the command named after the package.
 
 From a clone:
 
@@ -19,15 +19,15 @@ From a clone:
     npm ci
     npm run build
 
-and use `node dist/cli.js` where this README says `tps`.
+and use `node dist/cli.js` where this README says `target-ps`.
 
 ## Quick start
 
 In a project with the package installed, lint a shipped script, then replay two sessions through it:
 
-    npx tps lint node_modules/target-profile-scripts/scripts/visitCount.js
+    npx target-ps lint node_modules/target-profile-scripts/scripts/visitCount.js
     echo '[{"mbox":{"name":"home"}},{"mbox":{"name":"home"},"user":{"isNewSession":true}}]' > visits.json
-    npx tps run node_modules/target-profile-scripts/scripts/visitCount.js --requests visits.json --json
+    npx target-ps run node_modules/target-profile-scripts/scripts/visitCount.js --requests visits.json --json
 
 The first prints `ok   visitCount  413 chars, ~344 instructions, 0 errors, 0 warnings`, the second `{ "visitCount": 2 }`. `.github/scripts/pack-smoke.sh` runs these three lines against the packed tarball in CI.
 
@@ -67,18 +67,18 @@ Target drops a visitor's profile after 14 days without a visit unless Adobe exte
 
 ## Command line
 
-    tps lint <script.js>...                     check scripts against Target's limits
-    tps run <script.js>... --requests <file>    replay requests through the scripts
-    tps --help | --version
+    target-ps lint <script.js>...                     check scripts against Target's limits
+    target-ps run <script.js>... --requests <file>    replay requests through the scripts
+    target-ps --help | --version
 
 The examples below run from a clone (`examples/` is in the repo, not in the package). Each one is a transcript that `test/readme.test.ts` runs and compares, so the output shown is what the command prints.
 
-### tps lint
+### target-ps lint
 
 Checks each script against Target's limits (see [Lint rules](#lint-rules)) and prints its size, instruction estimate and problems. With more than one script it adds a line for all of them together, since every active script runs on every mbox call.
 
 ```console
-$ tps lint scripts/visitCount.js scripts/purchaseCount.js
+$ target-ps lint scripts/visitCount.js scripts/purchaseCount.js
 ok   visitCount  413 chars, ~344 instructions, 0 errors, 0 warnings
 ok   purchaseCount  603 chars, ~763 instructions, 0 errors, 0 warnings
 all 2 scripts  ~1107 instructions per mbox call
@@ -87,8 +87,8 @@ all 2 scripts  ~1107 instructions per mbox call
 `examples/flawed.js` has three mistakes. Errors make `lint` exit 1; warnings and info do not.
 
 ```console
-$ tps lint examples/flawed.js
-FAIL flawed  258 chars, ~1633 instructions, 2 errors, 1 warnings
+$ target-ps lint examples/flawed.js
+FAIL flawed  264 chars, ~1633 instructions, 2 errors, 1 warnings
   warning loop-iterations      for loop has 100 iterations; Adobe recommends at most 50.  (3:1)
   error   regex-dot-star       Regex /.*sale/ starts an alternative with .*; Adobe says this can interrupt the script on long input.  (6:5)
   error   undefined-variable   windw is never declared and is not a Target object or ES5 built-in; Target disables scripts that reference an undefined variable.  (7:17)
@@ -97,14 +97,14 @@ $ echo $?
 1
 ```
 
-`tps lint scripts/*.js` passes all 16 scripts but warns that together they estimate about 12,900 instructions per mbox call, over Adobe's 5,000 (a static estimate that counts every branch, so it is high). Pick the scripts you need rather than adding the whole folder.
+`target-ps lint scripts/*.js` passes all 16 scripts but warns that together they estimate about 12,900 instructions per mbox call, over Adobe's 5,000 (a static estimate that counts every branch, so it is high). Pick the scripts you need rather than adding the whole folder.
 
-### tps run
+### target-ps run
 
 Replays a JSON array of requests (see [Request format](#request-format)) through the scripts as one visitor and prints what each script returned. A script's return value becomes `user.<name>`; returning nothing keeps the old value. An object or array is kept as the JSON it turns into (a `Date` becomes its ISO string). A return value that is not JSON data (a BigInt, a symbol, a function, a cycle) or that throws or runs past the time limit while being read (a `toJSON`, a getter, a Proxy) is reported as `ERROR returned value cannot be stored: <reason>` and the old value stays. So is a promise the script leaves rejected with nothing to handle it: `ERROR script "<name>" left a promise rejected that nothing handled: <reason>`. A string return value over 2,048 characters, or an array whose values together are (a value that is not a string counts as its JSON), is refused the same way: Adobe's [limits page](https://github.com/AdobeDocs/target.en/blob/main/help/main/r-troubleshooting-target/target-limits.md#script-profile-values) makes 2,048 a hard limit past which Target disables the script. It recommends no more than 256 for performance; a value over that is kept, with a line `info: Adobe recommends a return value of no more than 256 characters, for performance; this one is <n>` under its result (on stderr with `--json` or `--table`, as `#<request> <name>: info: ...`), and the exit code does not change. Each script gets one time budget of 100 ms for running, its promise jobs and the reading of what it returned or threw; `--timeout <ms>` changes it. Error messages are always one line. `examples/requests.json` holds a home page visit, two orders and a reload of the first confirmation page.
 
 ```console
-$ tps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests examples/requests.json
+$ target-ps run scripts/purchaseCount.js scripts/lifetimeOrderValue.js --requests examples/requests.json
 #1 home  https://shop.example.com/?utm_campaign=spring
    purchaseCount -> 0
    lifetimeOrderValue -> 0
@@ -123,7 +123,7 @@ final user.*: {"purchaseCount":2,"lifetimeOrderValue":24.99}
 `--json` prints only the final `user.*` attributes. JSON has no `NaN` or `Infinity`, so such a value shows as `null` there, with a line on stderr saying which (`user.<name> is NaN, which JSON shows as null`). If a script threw, each error goes to stderr as `#<request> <script>: <message>`, as with `--table`, and the exit code is 1:
 
 ```console
-$ tps run scripts/purchaseCount.js --requests examples/requests.json --json
+$ target-ps run scripts/purchaseCount.js --requests examples/requests.json --json
 {
   "purchaseCount": 2
 }
@@ -132,7 +132,7 @@ $ tps run scripts/purchaseCount.js --requests examples/requests.json --json
 `--timeout <ms>` sets each script's time budget, for a slow or busy machine:
 
 ```console
-$ tps run scripts/purchaseCount.js --requests examples/requests.json --json --timeout 2000
+$ target-ps run scripts/purchaseCount.js --requests examples/requests.json --json --timeout 2000
 {
   "purchaseCount": 2
 }
@@ -141,7 +141,7 @@ $ tps run scripts/purchaseCount.js --requests examples/requests.json --json --ti
 `--table` prints `user.*` after every request, one column per script. `examples/journey.json` is one visitor over three sessions and 45 days: a phone visit from a spring campaign with an order, a signed-in desktop visit with a second order and a reload, and a win-back visit 40 days later.
 
 ```console
-$ tps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegment.js scripts/firstTouchCampaign.js --requests examples/journey.json --table
+$ target-ps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegment.js scripts/firstTouchCampaign.js --requests examples/journey.json --table
 #  mbox              visitCount  purchaseCount  engagementSegment  firstTouchCampaign
 -  ----------------  ----------  -------------  -----------------  ------------------
 1  home              1           0              new                spring
@@ -158,7 +158,7 @@ $ tps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegme
 Without `--lifetime` the profile never expires. `--lifetime <days>` drops it after that many idle days, as Target does (14 by default, up to 90 on request to Adobe). With Target's default, the visitor who comes back after 40 days is a new visitor:
 
 ```console
-$ tps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegment.js scripts/firstTouchCampaign.js --requests examples/journey.json --table --lifetime 14
+$ target-ps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegment.js scripts/firstTouchCampaign.js --requests examples/journey.json --table --lifetime 14
 #  mbox              visitCount  purchaseCount  engagementSegment  firstTouchCampaign
 -  ----------------  ----------  -------------  -----------------  ------------------
 1  home              1           0              new                spring
@@ -172,17 +172,17 @@ $ tps run scripts/visitCount.js scripts/purchaseCount.js scripts/engagementSegme
 9  category          1           0              new                winback
 ```
 
-Run every script through the journey with `tps run scripts/*.js --requests examples/journey.json --table`. `run` exits 1 if any script threw on any request.
+Run every script through the journey with `target-ps run scripts/*.js --requests examples/journey.json --table`. `run` exits 1 if any script threw on any request.
 
 ### Help, version and bad input
 
 ```console
-$ tps --help
-tps: Adobe Target profile scripts, locally
+$ target-ps --help
+target-ps: Adobe Target profile scripts, locally
 
-  tps lint <script.js>...                 check scripts against Target's limits (exit 1 on errors)
-  tps run <script.js>... --requests f.json  replay a JSON array of requests through the scripts
-  tps --help | --version
+  target-ps lint <script.js>...                 check scripts against Target's limits (exit 1 on errors)
+  target-ps run <script.js>... --requests f.json  replay a JSON array of requests through the scripts
+  target-ps --help | --version
 
 Options for run:
   --requests <file>   JSON array of requests: { mbox: {name, params}, page, landing, referrer, profile, user, crs, now }
@@ -190,15 +190,15 @@ Options for run:
   --table             print user.* after every request as a table, one column per script
   --lifetime <days>   drop the visitor's profile after this many idle days (Target's default is 14)
   --timeout <ms>      time budget for each script on each request (default 100)
-$ tps --version
+$ target-ps --version
 0.1.0
 ```
 
-A missing file, a requests file that is not a JSON array or holds a request of the wrong shape (`null`, `"mbox": "home"` where an object belongs, or a number as a param value), a bad `--lifetime` or `--timeout`, `--json` with `--table`, two scripts with the same file name, a script name over 50 characters, a missing script or `--requests`, an unknown option or command prints one line starting `tps:` (plus the usage for the last three) and exits 2:
+A missing file, a requests file that is not a JSON array or holds a request of the wrong shape (`null`, `"mbox": "home"` where an object belongs, or a number as a param value), a bad `--lifetime` or `--timeout`, `--json` with `--table`, two scripts with the same file name, a script name over 50 characters, a missing script or `--requests`, an unknown option or command prints one line starting `target-ps:` (plus the usage for the last three) and exits 2:
 
 ```console
-$ tps run scripts/visitCount.js --requests package.json
-tps: package.json must hold a JSON array of requests
+$ target-ps run scripts/visitCount.js --requests package.json
+target-ps: package.json must hold a JSON array of requests
 $ echo $?
 2
 ```
@@ -216,14 +216,14 @@ $ echo $?
 | `crs` | Customer attributes for `crs.get(...)`, keyed `"<Datasource Name>.<Attribute name>"`. |
 | `now` | Fixed clock for `new Date()` in the script, milliseconds since the epoch. |
 
-Where Adobe's docs are silent, tps picks a behaviour and says so here:
+Where Adobe's docs are silent, the runtime picks a behaviour and says so here:
 
 - A parameter the request does not have reads as `""`, from `mbox.param`, `page.param`, `landing.param` and `referrer.param`. Adobe's docs do not say what Target gives (an empty string, `null` or `undefined`), only that a script is disabled when it references an invalid value. Adobe's advice covers all three: copy the value to a local variable with a fallback to a blank string, `var ids = mbox.param('ids') || '';`, and check it is not blank before using it. `profile.get` and `user.get` give `null` for a missing name, as Adobe documents.
-- A script that returns `NaN` or `Infinity` keeps the number, and `tps run` prints it as `NaN` or `Infinity`. Adobe's docs do not say how Target stores it; Target's exported profile shows script values as text (`"1"`, `"44.0"`). Adobe's own `monetaryValue` example returns `NaN` when `orderTotal` is missing.
+- A script that returns `NaN` or `Infinity` keeps the number, and `target-ps run` prints it as `NaN` or `Infinity`. Adobe's docs do not say how Target stores it; Target's exported profile shows script values as text (`"1"`, `"44.0"`). Adobe's own `monetaryValue` example returns `NaN` when `orderTotal` is missing.
 
 ## Lint rules
 
-Each rule comes from Adobe's [profile script guidance](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters); `RULES` in `src/lint.ts` lists them with the reason. Errors fail `tps lint`; warnings and info do not.
+Each rule comes from Adobe's [profile script guidance](https://experienceleague.adobe.com/en/docs/target/using/audiences/visitor-profiles/profile-parameters); `RULES` in `src/lint.ts` lists them with the reason. Errors fail `target-ps lint`; warnings and info do not.
 
 | Rule | Severity | Adobe's guidance |
 |---|---|---|
@@ -244,9 +244,9 @@ Each rule comes from Adobe's [profile script guidance](https://experienceleague.
 | `console` | warning | `console.log` prints nothing server-side |
 | `no-return` | warning | the return value is what sets `user.<name>` |
 | `no-try-catch` | info | wrap the script in try/catch |
-| `total-instructions` | warning | fewer than 5,000 instructions across all scripts (`lintAll`, `tps lint` with several files) |
+| `total-instructions` | warning | fewer than 5,000 instructions across all scripts (`lintAll`, `target-ps lint` with several files) |
 | `max-active-scripts` | warning | no more than 300 active scripts |
-| `duplicate-name` | error | two scripts with one name (the file name without `.js`) would set the same `user.<name>`; `tps run` refuses them outright |
+| `duplicate-name` | error | two scripts with one name (the file name without `.js`) would set the same `user.<name>`; `target-ps run` refuses them outright |
 
 The instruction count is an estimate: Adobe says it cannot be worked out by reading the code, and input size changes it.
 
@@ -254,14 +254,14 @@ The instruction count is an estimate: Adobe says it cannot be worked out by read
 
 Lint reads the source; it does not run it, and it does not know your data. A script with no lint errors can still be disabled or return the wrong thing in Target. `test/lint-limits.test.ts` holds one passing example of each of these, so the list stays true:
 
-- Runtime errors, such as reading a property of `null`. Replay real requests with `tps run` to find them, and wrap scripts in try/catch (the `no-try-catch` rule). `tps run` does not find a read of a parameter the page did not send: tps gives `""` for it (see [Request format](#request-format)), so `mbox.param('ids').split(',')` runs.
+- Runtime errors, such as reading a property of `null`. Replay real requests with `target-ps run` to find them, and wrap scripts in try/catch (the `no-try-catch` rule). `target-ps run` does not find a read of a parameter the page did not send: the runtime gives `""` for it (see [Request format](#request-format)), so `mbox.param('ids').split(',')` runs.
 - Type mistakes. Mbox and profile parameters arrive as strings, so `mbox.param('orderTotal') + 1` concatenates.
 - Loop counts whose bound is not a literal. `for (var i = 0; i < a.length; i++)` gets an `open-ended-loop` warning, but its iterations are not counted towards the 50.
 - Slow regexes other than a leading `.*`. `/(a+)+b/` gets only the general `regex` warning.
 - Recursion through more than one function: `a` calling `b` calling `a`.
 - Reading another script's result through `user.get` with a computed name, or when that script was not linted in the same run.
 - Forbidden globals reached through computed property names or one `.constructor` of a function. `forbidden-global` flags the names it reads and `x.constructor.constructor`, but not `[][c][c]` with `var c = 'constructor'`, nor `(function () {}).constructor` or `Object.getPrototypeOf(f).constructor`, which are `Function` too.
-- Rhino's behaviour. Lint checks ES5 syntax; `tps run` executes on V8 with a time limit, not on Rhino with Target's instruction counter, so how close a script is to Target's limits can only be judged in Target (mboxTrace, or a response token).
+- Rhino's behaviour. Lint checks ES5 syntax; `target-ps run` executes on V8 with a time limit, not on Rhino with Target's instruction counter, so how close a script is to Target's limits can only be judged in Target (mboxTrace, or a response token).
 
 ## Library
 

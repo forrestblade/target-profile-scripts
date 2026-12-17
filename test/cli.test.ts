@@ -65,7 +65,7 @@ describe("CLI", () => {
   it("prints help with exit code 0", () => {
     const result = cli("--help");
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("tps lint");
+    expect(result.stdout).toContain("target-ps lint");
   });
 
   it("prints the package version", () => {
@@ -90,7 +90,7 @@ describe("CLI", () => {
   it("reports an unknown option with exit code 2", () => {
     const result = cli("lint", "--nope");
     expect(result.status).toBe(2);
-    expect(result.stderr).toMatch(/^tps: unknown option --/);
+    expect(result.stderr).toMatch(/^target-ps: unknown option --/);
   });
 
   it("replays the multi-visit example through every script", () => {
@@ -126,7 +126,7 @@ describe("CLI", () => {
   });
 
   it("reports a promise a script left rejected as that script's error, without a stack trace", () => {
-    const tmp = mkdtempSync(join(tmpdir(), "tps-cli-"));
+    const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     const late = join(tmp, "late.js");
     writeFileSync(late, "Promise.reject(new Error('late'));\n(async function () { throw { get message() { for (;;) {} } }; })();\nreturn 1;\n");

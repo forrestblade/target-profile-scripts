@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/command.js";
 import { roomy } from "./helpers.js";
 
-// Every ```console block in the README is a transcript: `$ tps ...` lines are run
+// Every ```console block in the README is a transcript: `$ target-ps ...` lines are run
 // through the command line from the repo root, and the lines up to the next `$`
 // must be exactly what it prints (stdout and stderr in order, trailing spaces
 // ignored). `$ echo $?` must be followed by the exit code of the command before it.
@@ -50,7 +50,7 @@ const blocks = transcripts(readme);
 describe("README transcripts", () => {
   it("has transcripts for every command and option", () => {
     const commands = blocks.flat().map((s) => s.command);
-    for (const needle of ["tps lint ", "tps run ", "--requests", "--json", "--table", "--lifetime", "--timeout", "tps --help", "tps --version"]) {
+    for (const needle of ["target-ps lint ", "target-ps run ", "--requests", "--json", "--table", "--lifetime", "--timeout", "target-ps --help", "target-ps --version"]) {
       expect(commands.some((c) => c.includes(needle)), needle).toBe(true);
     }
   });
@@ -68,7 +68,7 @@ describe("README transcripts", () => {
             continue;
           }
           const [bin, ...args] = step.command.split(/\s+/);
-          expect(bin, step.command).toBe("tps");
+          expect(bin, step.command).toBe("target-ps");
           // The transcripts show the default budget; a busy machine needs more room (see test/helpers.ts).
           if (args[0] === "run" && !args.includes("--timeout")) args.push("--timeout", String(roomy.timeoutMs));
           const printed: string[] = [];

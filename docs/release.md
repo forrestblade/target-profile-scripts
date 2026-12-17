@@ -2,22 +2,9 @@
 
 How to publish `target-profile-scripts` to npm and tag the release on GitHub. Written for 0.1.0, the first release; later releases follow the same steps from step 2 with their own version number.
 
-## Decision first: the `tps` command name
+## The command name
 
-The command is `tps`. An unrelated npm package is also called `tps` (version 1.0.0 from 2017, "Another front-end engineering tool", with its own `tps` bin; 59 downloads in the month to 2026-12-12). `target-profile-scripts` itself is free on the registry (404 on 2026-12-13). Two options:
-
-**Option 1: keep `tps`.** Nothing to change; the package is ready as it is.
-
-- Inside a project that has the package installed, `npx tps` runs this package's command. That is what the README's quick start uses, and CI checks it.
-- Outside a project, `npx tps` downloads and runs the other package. Users have to type `npx --package target-profile-scripts tps`; the README says so.
-- Anyone who installs both packages globally gets two packages fighting over one `tps` bin (how npm settles it was not tested).
-- Cheap extra, if wanted: add a second bin entry named after the package, `"target-profile-scripts": "./dist/cli.js"`. npm runs the bin that matches the package name, so `npx target-profile-scripts lint ...` then works anywhere. Cost: one line in `package.json`, one sentence in the README, one line in `pack-smoke.sh`. The global clash on `tps` stays.
-
-**Option 2: give the command a name nobody else has, before the first publish.** For example `target-ps` or `tpscripts` (both 404 on the npm registry on 2026-12-13, so no package claims them; a bin name is not reserved by the registry, so that can change).
-
-- Cost now: change `bin` in `package.json`, the usage text in `src/command.ts`, every `$ tps` line in the README (`test/readme.test.ts` checks the binary name, so it also changes), `test/cli.test.ts` and `test/command.test.ts` where they match usage text, `.github/scripts/pack-smoke.sh` and the CHANGELOG. One commit, about an hour with the checks.
-- Cost later: none. After 0.1.0 is out, a rename is a breaking change for anyone with `tps` in their scripts, so this is the cheapest moment.
-- Loses the short three-letter name.
+The command is `target-ps`, with `target-profile-scripts` as a second name for the same file (`bin` in `package.json`). `tps` was the first choice, but an unrelated npm package of that name (version 1.0.0 from 2017, "Another front-end engineering tool") has its own `tps` bin, so a global install of both would clash and `npx tps` outside a project would run the other package. `target-ps` and `target-profile-scripts` were both free on the registry (404 on 2026-12-16); a bin name is not reserved by the registry, so that can change. npx runs the bin named after the package, so `npx target-profile-scripts ...` works outside a project. Renaming the command after 0.1.0 would break anyone who calls it, so do not.
 
 ## Steps
 
@@ -47,7 +34,7 @@ In `CHANGELOG.md`, change `## [0.1.0] - not yet released` to today's date:
     sed -i '' "s/^## \[0.1.0\] - not yet released$/## [0.1.0] - $(date +%Y-%m-%d)/" CHANGELOG.md
     git commit -am "docs(changelog): date 0.1.0"
 
-For a later release: move the lines under `## [Unreleased]` into a new `## [x.y.z] - date` section, add its compare link at the bottom, run `npm version x.y.z --no-git-tag-version`, and update the `tps --version` transcript in the README (its test fails until you do).
+For a later release: move the lines under `## [Unreleased]` into a new `## [x.y.z] - date` section, add its compare link at the bottom, run `npm version x.y.z --no-git-tag-version`, and update the `target-ps --version` transcript in the README (its test fails until you do).
 
 ### 3. Run every check locally
 
@@ -91,7 +78,7 @@ The CHANGELOG's links point at this tag and start working now.
 ### 7. Check what went out
 
     npm view target-profile-scripts version dist.fileCount
-    cd "$(mktemp -d)" && npx --yes --package target-profile-scripts tps --version
+    cd "$(mktemp -d)" && npx --yes target-profile-scripts --version
 
 Expect `0.1.0` and 41 files from the first command, `0.1.0` from the second.
 
