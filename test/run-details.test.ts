@@ -130,7 +130,10 @@ describe("runScript return size", () => {
 
   it("groups the thousands of a big size", () => {
     expect(run("return new Array(12346).join('x');").error?.message).toMatch(/this one is 12,345$/);
-    expect(run("return new Array(1234568).join('x');").error?.message).toMatch(/this one is 1,234,567$/);
+    // A 1.2 MB string to build and measure: 0.25 s on a busy Mac, over 2 s in a loaded Linux VM.
+    // The run never spends its budget, so a big one costs nothing.
+    const big = runScript({ name: "s", source: "return new Array(1234568).join('x');" }, {}, createVisitorState(), { timeoutMs: 10_000 });
+    expect(big.error?.message).toMatch(/this one is 1,234,567$/);
   });
 });
 
