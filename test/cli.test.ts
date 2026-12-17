@@ -294,4 +294,23 @@ describe.skipIf(process.platform === "win32").concurrent("CLI whose child is sto
     }
     expect(stderr).toBe(`target-ps: the process running the scripts was ended by ${signal} from outside\n`);
   });
+
+  // A crash ends the child by a signal too. V8 ends a process that runs out of memory with
+  // SIGABRT after printing a FATAL ERROR, and the parent must not blame that on someone outside.
+  it("does not blame a crash in the child on outside when it runs out of memory", { timeout: 60_000 }, () => {
+    const grow = join(tmp, "grow.js");
+    writeFileSync(grow, "var a = [];\nfor (;;) a.push([a.length, a.length + 1]);\n");
+    const requests = join(tmp, "requests-grow.json");
+    writeFileSync(requests, JSON.stringify([{ mbox: { name: "home" } }]));
+    const result = spawnSync(process.execPath, ["--max-old-space-size=64", "--import", "tsx", "src/cli.ts", "run", grow, "--requests", requests, "--timeout", "600000"], {
+      cwd,
+      encoding: "utf8",
+      timeout: spawnLimit,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBe("SIGABRT");
+    expect(result.stderr).toContain("heap out of memory");
+    expect(result.stderr).not.toContain("from outside");
+    expect(result.stderr).toContain("target-ps: the process running the scripts ended by SIGABRT: it crashed (running out of memory ends it so) or something outside sent it that signal\n");
+  });
 });

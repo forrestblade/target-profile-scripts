@@ -16,6 +16,9 @@ const STOP_SIGNALS = (
     : ["SIGTERM", "SIGHUP", "SIGINT", "SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU", "SIGVTALRM", ...(process.platform === "linux" ? ["SIGPWR", "SIGSTKFLT", "SIGIO"] : [])]
 ) as NodeJS.Signals[];
 
+// The signals by which a process reports its own crash; the parent does not catch them either.
+const CRASH_SIGNALS: NodeJS.Signals[] = ["SIGSEGV", "SIGBUS", "SIGFPE", "SIGILL", "SIGABRT", "SIGTRAP", "SIGSYS"];
+
 // Only `run` runs scripts; lint, --help and --version stay in one process. A file named
 // "run" given to lint costs a child process and nothing else.
 if (!isChild && process.argv.slice(2).includes("run")) {
@@ -58,9 +61,14 @@ if (!isChild && process.argv.slice(2).includes("run")) {
       process.exitCode = killed ? 1 : (code ?? 1);
       return;
     }
-    // Ended from outside (an out-of-memory killer, a user): say so, and end by the same signal
-    // as the command did when it ran in one process.
-    console.error(`target-ps: the process running the scripts was ended by ${signal} from outside`);
+    // Ended by a signal: say so, and end by the same signal as the command did when it ran in
+    // one process. The crash signals may come from the child itself (V8 aborts on running out of
+    // memory); the rest come from outside (an out-of-memory killer, a user).
+    console.error(
+      CRASH_SIGNALS.includes(signal)
+        ? `target-ps: the process running the scripts ended by ${signal}: it crashed (running out of memory ends it so) or something outside sent it that signal`
+        : `target-ps: the process running the scripts was ended by ${signal} from outside`,
+    );
     process.removeAllListeners(signal);
     try {
       process.kill(process.pid, signal);
