@@ -317,6 +317,17 @@ describe("runScript promise handling after a time-out", () => {
     });
   }
 
+  it("drains nothing after marking ran out of time part way", async () => {
+    // The getter never returns, so marking is cut off; draining then could run jobs the script's
+    // code queued in it, and the run has timed out anyway. That one promise reaches the process.
+    const source =
+      "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
+    let out: ReturnType<typeof stepTimeouts> | undefined;
+    expect(await countingLeaks(() => (out = stepTimeouts(source, 100)))).toBe(1);
+    expect(out?.result.error?.message).toBe("Script execution timed out after 100ms");
+    expect(out?.steps.map(([step]) => step)).toEqual(["pin", "mark"]);
+  });
+
   it("gives a constructor getter that never returns a bounded time once the budget is spent", async () => {
     const source =
       "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); for (;;) {}";
