@@ -306,25 +306,28 @@ describe("runScript promise handling after a time-out", () => {
   for (const step of ["mark", "drain"] as const) {
     it(`keeps the value when the process is paused past the budget while it ${step}s`, () => {
       // A wait in the runner's own code, after the step, stands in for a machine pause:
-      // no script code runs in it, so the time is not the script's.
+      // no script code runs in it, so the time is not the script's. The wait lasts until the run
+      // is past its budget; 1 s gives the body room to finish first on a busy machine.
+      const budget = 1_000;
       const original = vm.Script.prototype.runInContext;
       let marked = false;
+      let started = 0;
       const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
         const marking = Array.isArray((context as { call?: unknown }).call);
         const out = original.call(this, context, options);
         if ((step === "mark" && marking) || (step === "drain" && marked && !marking)) {
-          const t = Date.now();
-          while (Date.now() - t < 150) {}
+          while (Date.now() - started < budget + 50) {}
         }
         if (marking) marked = true;
         return out;
       });
       const state = createVisitorState();
       try {
-        const r = runScript({ name: "s", source: "Promise.resolve(1); return 'kept';" }, {}, state, { timeoutMs: 100 });
+        started = Date.now();
+        const r = runScript({ name: "s", source: "Promise.resolve(1); return 'kept';" }, {}, state, { timeoutMs: budget });
         expect(r.error).toBeUndefined();
         expect(r.value).toBe("kept");
-        expect(r.durationMs).toBeGreaterThan(100);
+        expect(r.durationMs).toBeGreaterThan(budget);
       } finally {
         spy.mockRestore();
       }
