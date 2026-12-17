@@ -9,11 +9,14 @@ import { roomy } from "./helpers.js";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 // `run` gets a roomy --timeout unless the test sets one (see test/helpers.ts).
+// One CLI run is a Node and esbuild start: 1-6 s on a busy Mac, up to 39 s with two suites in
+// loaded Linux VMs (2026-12-17), so each gets 60 s before it counts as hung.
+const spawnLimit = 60_000;
 const cli = (...args: string[]) =>
   spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args, ...(args[0] === "run" && !args.includes("--timeout") ? ["--timeout", String(roomy.timeoutMs)] : [])], {
     cwd,
     encoding: "utf8",
-    timeout: 20_000,
+    timeout: spawnLimit,
   });
 
 const scriptFiles = () =>
@@ -21,7 +24,8 @@ const scriptFiles = () =>
     .filter((f) => f.endsWith(".js"))
     .map((f) => `scripts/${f}`);
 
-describe("CLI", () => {
+// A test's limit is longer than all its CLI runs' together, so a hung run is reported as one.
+describe("CLI", { timeout: spawnLimit + 30_000 }, () => {
   it("lints a valid script with exit code 0", () => {
     const result = cli("lint", "scripts/visitCount.js");
     expect(result.status, result.stderr).toBe(0);
@@ -43,8 +47,8 @@ describe("CLI", () => {
     const bad = run("--lifetime", "soon");
     expect(bad.status).toBe(2);
     expect(bad.stderr).toContain("--lifetime");
-    // Four CLI runs of up to 20 s each; under load they took 36 s together.
-  }, 90_000);
+    // Four CLI runs: 15 s together on a busy Mac, up to 94 s in loaded Linux VMs.
+  }, 4 * spawnLimit + 30_000);
 
   it("fails non-ES5 syntax with exit code 1", () => {
     const result = cli("lint", "test/fixtures/non-es5.js");

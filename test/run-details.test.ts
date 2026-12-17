@@ -534,7 +534,9 @@ describe("runScript promise handling against a script that tries to run code in 
   it("ends every run, keeps the value when the script finished, and leaks nothing", () => {
     // A trap never returns, so any budget catches it; 500 ms keeps a busy machine from failing a body.
     const input = JSON.stringify(cases.map(({ source, timeoutMs = 500 }) => ({ source, timeoutMs })));
-    const child = spawnSync(process.execPath, ["--import", "tsx", "test/fixtures/run-each.ts", input], { encoding: "utf8", timeout: 60_000 });
+    // The child took 10-14 s on a busy Mac, 30 s with two suites in loaded Linux VMs and 62 s
+    // once at VM load 50 (2026-12-17).
+    const child = spawnSync(process.execPath, ["--import", "tsx", "test/fixtures/run-each.ts", input], { encoding: "utf8", timeout: 120_000 });
     const last = child.stderr.trim().split("\n").pop() ?? "";
     const stuck = /^case (\d+)$/.exec(last);
     expect(child.signal, `stuck on: ${stuck ? cases[Number(stuck[1])].what : last}`).toBeNull();
@@ -558,8 +560,8 @@ describe("runScript promise handling against a script that tries to run code in 
       expect(r.leaked, what).toBe(0);
       expect(r.ms, what).toBeLessThan(withinMs);
     });
-    // Longer than the child's own 60 s, so a stuck child is named instead of a bare test time-out.
-  }, 90_000);
+    // Longer than the child's own 120 s, so a stuck child is named instead of a bare test time-out.
+  }, 150_000);
 });
 
 describe("runScript method results", () => {
