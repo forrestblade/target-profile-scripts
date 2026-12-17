@@ -423,8 +423,10 @@ describe("runScript promise handling against a script that tries to run code in 
     // Handling many promises is the runner's work past the budget (each takes a few
     // microseconds, most of it Node's rejection tracking); it must not stop part way and
     // leak the rest to the process. With far more, Node's own list of unhandled rejections
-    // overflows while the body runs, whatever the runner does.
-    { what: "200,000 rejected promises, then a time-out", source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); for (;;) {}", expect: "timed out", withinMs: 10_000, timeoutMs: 1_000 },
+    // overflows while the body runs, whatever the runner does. 5 s, so the time limit ends the
+    // empty loop: when it ends a loop that makes rejected promises, Node can miss it for
+    // seconds or for good (docs/runner-limits.md), which no runner can help.
+    { what: "200,000 rejected promises, then a time-out", source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); for (;;) {}", expect: "timed out", withinMs: 20_000, timeoutMs: 5_000 },
     // A promise whose constructor cannot be pinned: the runner may run its getter, under a time limit.
     {
       what: "an own constructor getter that cannot be replaced",
