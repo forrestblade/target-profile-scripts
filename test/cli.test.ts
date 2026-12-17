@@ -136,4 +136,24 @@ describe("CLI", () => {
     expect(result.stdout.split("\n")).toContain('   late -> ERROR script "late" left 2 promises rejected that nothing handled; the first: late');
     expect(result.stderr).toBe("");
   });
+
+  // Node loses a vm time limit that fires while a rejected promise with no handler is reported
+  // (nodejs/node#67770, docs/runner-limits.md). Each request is another chance, about half of them lost,
+  // so with twelve the run hangs for good unless the command stops the script itself.
+  it("stops a script whose time limit Node lost, and says so", { timeout: 90_000 }, () => {
+    const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
+    afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+    const hang = join(tmp, "hang.js");
+    writeFileSync(hang, "for (var i = 0; i < 100000; i++) Promise.reject(1);\nfor (;;) {}\n");
+    const requests = join(tmp, "requests.json");
+    writeFileSync(requests, JSON.stringify(Array.from({ length: 12 }, () => ({ mbox: { name: "home" } }))));
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "run", hang, "--requests", requests, "--timeout", "100"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('target-ps: script "hang" did not stop at its 100 ms time limit; stopped it');
+  });
 });
