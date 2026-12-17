@@ -199,7 +199,8 @@ function running(pid: number): boolean {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The command runs scripts in a child process; a parent stopped from outside must take it along,
-// or a script whose time limit Node lost runs on for good. Not on Windows, which has no such signals.
+// or a script whose time limit Node lost runs on for good. Ctrl-C in a terminal signals both,
+// but a supervisor may send SIGINT to the parent alone. Not on Windows, which has no such signals.
 describe.skipIf(process.platform === "win32")("CLI stopped from outside", () => {
   const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -208,9 +209,9 @@ describe.skipIf(process.platform === "win32")("CLI stopped from outside", () => 
   const requests = join(tmp, "requests.json");
   writeFileSync(requests, JSON.stringify([{ mbox: { name: "home" } }]));
 
-  it.each(["SIGTERM", "SIGHUP"] as const)("takes the child along when stopped by %s", { timeout: 30_000 }, async (signal) => {
+  it.each(["SIGTERM", "SIGHUP", "SIGINT"] as const)("takes the child along when stopped by %s", { timeout: 30_000 }, async (signal) => {
     const parent = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "run", loop, "--requests", requests, "--timeout", "600000"], { cwd, stdio: "ignore" });
-    const exited = new Promise<number | null>((resolve) => parent.on("exit", (code) => resolve(code)));
+    const exited = new Promise<[number | null, string | null]>((resolve) => parent.on("exit", (code, sig) => resolve([code, sig])));
     let children: number[] = [];
     let alive = true;
     try {
@@ -220,7 +221,8 @@ describe.skipIf(process.platform === "win32")("CLI stopped from outside", () => 
       }
       expect(children).toHaveLength(1);
       parent.kill(signal);
-      expect(await exited).toBe(1);
+      // Ends by the same signal, as the command did when it ran in one process.
+      expect(await exited).toEqual([null, signal]);
       for (let i = 0; i < 50 && alive; i++) {
         await sleep(100);
         alive = running(children[0]);

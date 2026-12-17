@@ -43,11 +43,13 @@ if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
       }, Math.min(note.timeoutMs + HARD_STOP_GRACE_MS, MAX_DELAY_MS));
     }
   });
-  // A stuck child would outlive a parent stopped from outside.
-  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
-    process.on(signal, () => {
+  // A stuck child would outlive a parent stopped from outside. Ctrl-C in a terminal signals
+  // both, but a supervisor may send SIGINT to this process alone. After killing the child this
+  // process ends by the same signal, as the command did when it ran in one process.
+  for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) {
+    process.once(signal, () => {
       child.kill("SIGKILL");
-      process.exit(1);
+      process.kill(process.pid, signal);
     });
   }
   child.on("exit", (code) => {
