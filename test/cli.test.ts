@@ -139,15 +139,18 @@ describe("CLI", () => {
   });
 
   // Node loses a vm time limit that fires while a rejected promise with no handler is reported
-  // (nodejs/node#67770, docs/runner-limits.md). Each request is another chance, about half of them lost,
-  // so with twelve the run hangs for good unless the command stops the script itself.
+  // (nodejs/node#67770, docs/runner-limits.md). The script rejects promises for a second, so the
+  // limit fires among them however fast the machine is, then loops. Each request is another
+  // chance (3 of 10 lost on a Mac at load 9), so with 24 the run hangs for good unless the
+  // command stops the script itself. A fixed 100,000 rejections ended before the limit on a
+  // quiet machine, and Node then never lost it (0 of 36 requests at load 8).
   it("stops a script whose time limit Node lost, and says so", { timeout: 90_000 }, () => {
     const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
     const hang = join(tmp, "hang.js");
-    writeFileSync(hang, "for (var i = 0; i < 100000; i++) Promise.reject(1);\nfor (;;) {}\n");
+    writeFileSync(hang, "var t = Date.now();\nwhile (Date.now() - t < 1000) Promise.reject(1);\nfor (;;) {}\n");
     const requests = join(tmp, "requests.json");
-    writeFileSync(requests, JSON.stringify(Array.from({ length: 12 }, () => ({ mbox: { name: "home" } }))));
+    writeFileSync(requests, JSON.stringify(Array.from({ length: 24 }, () => ({ mbox: { name: "home" } }))));
     const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "run", hang, "--requests", requests, "--timeout", "100"], {
       cwd,
       encoding: "utf8",
