@@ -50,7 +50,7 @@ On the pull request, GitHub runs CI on Node 22, 24 and 26 (typecheck, lint of `s
     .github/scripts/pack-smoke.sh
     npm pack --dry-run
 
-`pack-check.mjs` prints `target-profile-scripts@0.1.0: 41 files, 16 scripts, ...` and fails on anything outside `dist/`, `scripts/`, README, LICENSE and package.json. The last command lists those files; no `test/`, `examples/`, `src/`, `docs/`, `coverage/` or dotfiles should appear.
+`pack-check.mjs` prints `target-profile-scripts@0.1.0: <n> files, 16 scripts, ...` (43 files on 2026-12-17: 41 before the child-process runner added `dist/hardstop.js` and its `.d.ts`) and fails on anything outside `dist/`, `scripts/`, README, LICENSE and package.json. The last command lists those files; no `test/`, `examples/`, `src/`, `docs/`, `coverage/` or dotfiles should appear.
 
 Scripts run with a 100 ms wall-clock limit by default, which a heavily loaded machine (load average around 20) can spend before a script finishes. Tests about what a script does give it 5 s instead (`roomy` in `test/helpers.ts`, and `--timeout` for the command line); only the tests about timing use short budgets. If a test fails only under load, rerun `npm test` before suspecting the code.
 
@@ -89,7 +89,7 @@ The CHANGELOG's links point at this tag and start working now.
     npm view target-profile-scripts version dist.fileCount
     cd "$(mktemp -d)" && npx --yes target-profile-scripts --version
 
-Expect `0.1.0` and 41 files from the first command, `0.1.0` from the second.
+Expect `0.1.0` and the file count `pack-check.mjs` printed in step 3 from the first command, `0.1.0` from the second.
 
 ### 8. GitHub release (Forrest, optional)
 
