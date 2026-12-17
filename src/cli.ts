@@ -8,7 +8,10 @@ import { main } from "./command.js";
 import { hardStop, type Note } from "./hardstop.js";
 import { scriptWatch } from "./run.js";
 
+// The parent puts its process id in the child's environment under this name, so a value a
+// user happened to set does not make a run write its notes to a file descriptor it never opened.
 const CHILD = "TARGET_PS_CHILD";
+const isChild = process.env[CHILD] === String(process.ppid);
 const STOP_SIGNALS = (
   process.platform === "win32"
     ? ["SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK"]
@@ -17,10 +20,10 @@ const STOP_SIGNALS = (
 
 // Only `run` runs scripts; lint, --help and --version stay in one process. A file named
 // "run" given to lint costs a child process and nothing else.
-if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
+if (!isChild && process.argv.slice(2).includes("run")) {
   const child = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
     stdio: ["inherit", "inherit", "inherit", "pipe"],
-    env: { ...process.env, [CHILD]: "1" },
+    env: { ...process.env, [CHILD]: String(process.pid) },
   });
   let killed = false;
   let stopping = false;
@@ -68,7 +71,7 @@ if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
     }
   });
 } else {
-  if (process.env[CHILD] === "1") {
+  if (isChild) {
     // Synchronous writes: the child may be stuck in a script right after one.
     const note = (n: Note) => writeSync(3, `${JSON.stringify(n)}\n`);
     scriptWatch.start = (name, timeoutMs) => note({ start: name, timeoutMs });

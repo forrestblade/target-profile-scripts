@@ -117,6 +117,20 @@ describe("CLI", () => {
     });
   });
 
+  // The parent marks its child with its own process id; a user's TARGET_PS_CHILD must not make
+  // a run write its notes to a file descriptor it never opened.
+  it("runs as usual with TARGET_PS_CHILD set in the environment", () => {
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "run", "scripts/visitCount.js", "--requests", "examples/requests.json", "--timeout", String(roomy.timeoutMs)], {
+      cwd,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, TARGET_PS_CHILD: "1" },
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("visitCount -> 1");
+  });
+
   it("prints one table row per request with --table", () => {
     const result = cli("run", "scripts/visitCount.js", "scripts/engagementSegment.js", "--requests", "examples/journey.json", "--table");
     expect(result.status, result.stderr).toBe(0);
