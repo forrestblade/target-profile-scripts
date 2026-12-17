@@ -30,12 +30,14 @@ Before the push, read the whole diff against `main`, and the commits it adds (`g
 
 ### 2. Date the release
 
-Last commit on the release branch: in `CHANGELOG.md`, change `## [0.1.0] - not yet released` to the release date, and push the branch again:
+0.1.0 is the tree of pull request #1, merged as `70d3ae9`, where `CHANGELOG.md` still says `## [0.1.0] - not yet released`. Forrest tags that commit when he chooses (step 5); what came after it is listed under `## [Unreleased]`. The date goes in afterwards, by a pull request of its own that changes only that line to the day of the tag:
 
-    sed -i '' "s/^## \[0.1.0\] - not yet released$/## [0.1.0] - $(date +%Y-%m-%d)/" CHANGELOG.md
+    sed -i '' "s/^## \[0.1.0\] - not yet released$/## [0.1.0] - <date of the tag>/" CHANGELOG.md
     git commit -am "docs(changelog): date 0.1.0"
 
-For a later release: move the lines under `## [Unreleased]` into a new `## [x.y.z] - date` section, add its compare link at the bottom, run `npm version x.y.z --no-git-tag-version`, and update the `target-ps --version` transcript in the README (its test fails until you do).
+The changelog is not in the npm package, so the undated line in the tagged tree changes nothing users install.
+
+For a later release, the last commit on the release branch: move the lines under `## [Unreleased]` into a new `## [x.y.z] - date` section, add its compare link at the bottom, run `npm version x.y.z --no-git-tag-version`, and update the `target-ps --version` transcript in the README (its test fails until you do).
 
 ### 3. Checks
 
@@ -69,15 +71,18 @@ Then bring the local `main` up to date without switching branches, since other a
 
 ### 5. Tag (Forrest)
 
-On the merge commit on `main`. `tag.gpgSign` is on, so this tag is signed with the SSH key:
+On the merge commit of the release's pull request on `main`, named, never `HEAD`: for 0.1.0 that is `70d3ae9`. `tag.gpgSign` is on, so this tag is signed with the SSH key:
 
-    git tag -a v0.1.0 -m "v0.1.0"
+    git tag -a v0.1.0 -m "v0.1.0" 70d3ae9
     git push origin v0.1.0
 
 The CHANGELOG's links point at this tag and start working now.
 
 ### 6. Publish to npm (Forrest)
 
+`npm publish` packs the working tree, so publish from a checkout of the tag, not from a branch that has moved on since:
+
+    git worktree add --detach /tmp/tps-v0.1.0 v0.1.0 && cd /tmp/tps-v0.1.0 && npm ci
     npm login                 # once, in the browser
     npm publish --dry-run     # last look at the file list and the name
     npm publish
@@ -89,7 +94,7 @@ The CHANGELOG's links point at this tag and start working now.
     npm view target-profile-scripts version dist.fileCount
     cd "$(mktemp -d)" && npx --yes target-profile-scripts --version
 
-Expect `0.1.0` and the file count `pack-check.mjs` printed in step 3 from the first command, `0.1.0` from the second.
+Expect `0.1.0` and the file count `pack-check.mjs` prints on the tagged tree from the first command (41 for 0.1.0 on `70d3ae9`), `0.1.0` from the second. Then `git -C ~/code/target-profile-scripts worktree remove /tmp/tps-v0.1.0`.
 
 ### 8. GitHub release (Forrest, optional)
 
