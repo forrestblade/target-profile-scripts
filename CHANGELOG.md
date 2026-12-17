@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- `target-ps run` runs the scripts in a child process. Node can lose a script's time limit for good when it fires while a rejected promise with no handler is being reported ([nodejs/node#67770](https://github.com/nodejs/node/issues/67770)), so a script that rejected many promises and then looped hung `run` forever. The child tells the parent when each call into a script's context that has a time limit starts and ends, and the parent kills the child when such a call is still running 3 s past its limit, prints `target-ps: script "<name>" did not stop at its <ms> ms time limit; stopped it ...` and exits 1. The runner's steps with no time limit are not timed, so a run whose script stopped on time is never killed. `lint`, `--help` and `--version` stay in one process. `runScript` has no such guard (see `docs/runner-limits.md`).
+- `target-ps run` costs one more Node start: about 35 ms at load 13, about 350 ms at load 16 to 20 on the Mac it was measured on.
+- When `run` gets a signal that ends Node by default (SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGUSR2, SIGALRM, SIGXCPU, SIGVTALRM; on Linux also SIGPWR, SIGSTKFLT and SIGIO; on Windows SIGTERM, SIGHUP, SIGINT and SIGBREAK) it kills the child and ends by that signal. Sent to `run` alone, SIGKILL, the crash signals, SIGPROF and on macOS SIGEMT leave the child running; a signal to the whole process group, as Ctrl-C sends, reaches both.
+- When the child is ended by a signal, `run` says so and ends by the same signal: `target-ps: the process running the scripts was ended by <signal> from outside`, or for a crash signal `... ended by <signal>: it crashed or something outside sent it that signal`, with `(running out of memory ends it so)` for SIGABRT, the signal V8 ends a process by when it runs out of memory. In 0.1.0, which ran the scripts in one process, the shell saw that signal itself.
+- Promises whose constructor the runner could pin are marked with no time limit before the ones it could not, so one promise the script made non-extensible no longer lets the pinned rejected ones reach the process when the time runs out. Reasons come in that order too, so `the first:` names a pinned promise before one that could not be pinned.
+
 ## [0.1.0] - not yet released
 
 First release. Nothing was published before it, so everything is listed as added, including the fixes made before release.

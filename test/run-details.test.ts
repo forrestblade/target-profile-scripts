@@ -590,23 +590,29 @@ describe("runScript watcher", () => {
     return notes;
   }
 
+  // Spends its budget on purpose, so it gets 1 s like the other such cases: on a loaded machine
+  // 300 ms could run out before the body starts, and then no call has a limit to tell of.
   it("brackets the body, and nothing after it, when every promise took the pin", () => {
-    const notes = watched("for (var i = 0; i < 1e5; i++) Promise.resolve(1); for (;;) {}", 300);
-    expect(notes).toEqual([["start", "s", 300], ["limit", expect.any(Number)], ["free"], ["end"]]);
-    expect(notes[1][1] as number).toBeLessThanOrEqual(300);
+    const notes = watched("for (var i = 0; i < 1e5; i++) Promise.resolve(1); for (;;) {}", 1_000);
+    expect(notes).toEqual([["start", "s", 1_000], ["limit", expect.any(Number)], ["free"], ["end"]]);
+    expect(notes[1][1] as number).toBeLessThanOrEqual(1_000);
   });
 
   it("brackets each call that reads the script's values", () => {
-    const notes = watched("return { a: 1 };", 300);
+    const notes = watched("return { a: 1 };", roomy.timeoutMs);
     expect(notes.map(([n]) => n)).toEqual(["start", "limit", "free", "limit", "free", "end"]);
-    for (const [n, ms] of notes) if (n === "limit") expect(ms as number).toBeLessThanOrEqual(300);
+    for (const [n, ms] of notes) if (n === "limit") expect(ms as number).toBeLessThanOrEqual(roomy.timeoutMs);
   });
 
   it("brackets marking and draining a promise that could not be pinned, with their floors", () => {
     // The body, marking and draining; the reason, a number, is turned into text outside the context.
-    const notes = watched("Object.preventExtensions(Promise.reject(1)); return 1;", 300);
+    const notes = watched("Object.preventExtensions(Promise.reject(1)); return 1;", roomy.timeoutMs);
     expect(notes.map(([n]) => n)).toEqual(["start", "limit", "free", "limit", "free", "limit", "free", "end"]);
-    // Marking and draining get at least 250 ms even when the budget is spent.
-    expect(notes.filter(([n]) => n === "limit").slice(1, 3).every(([, ms]) => (ms as number) >= 250)).toBe(true);
+    // Each is told the limit its call gets: at most the budget, and for marking and draining
+    // (the second and third) at least their 250 ms floor, which holds on any machine however
+    // loaded. A watcher told less than the call gets would kill a healthy child.
+    const limits = notes.filter(([n]) => n === "limit").map(([, ms]) => ms as number);
+    for (const ms of limits) expect(ms).toBeLessThanOrEqual(roomy.timeoutMs);
+    for (const ms of limits.slice(1, 3)) expect(ms).toBeGreaterThanOrEqual(250);
   });
 });

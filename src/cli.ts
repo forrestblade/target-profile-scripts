@@ -65,11 +65,13 @@ if (!isChild && process.argv.slice(2).includes("run")) {
       return;
     }
     // Ended by a signal: say so, and end by the same signal as the command did when it ran in
-    // one process. The crash signals may come from the child itself (V8 aborts on running out of
-    // memory); the rest come from outside (an out-of-memory killer, a user).
+    // one process. The crash signals may come from the child itself (V8 ends it by SIGABRT, and
+    // only by that one, when it runs out of memory); the rest come from outside (an out-of-memory
+    // killer, a user).
+    const memory = signal === "SIGABRT" ? " (running out of memory ends it so)" : "";
     console.error(
       CRASH_SIGNALS.includes(signal)
-        ? `target-ps: the process running the scripts ended by ${signal}: it crashed (running out of memory ends it so) or something outside sent it that signal`
+        ? `target-ps: the process running the scripts ended by ${signal}: it crashed${memory} or something outside sent it that signal`
         : `target-ps: the process running the scripts was ended by ${signal} from outside`,
     );
     process.removeAllListeners(signal);

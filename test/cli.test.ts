@@ -295,6 +295,29 @@ describe.skipIf(process.platform === "win32").concurrent("CLI whose child is sto
     expect(stderr).toBe(`target-ps: the process running the scripts was ended by ${signal} from outside\n`);
   });
 
+  // The other crash signals may come from the child itself or from outside, but never from
+  // running out of memory, which V8 ends by SIGABRT only, so the message does not point there.
+  it.each(["SIGSEGV", "SIGBUS"] as const)("names a crash by %s without pointing at memory", { timeout: 60_000 }, async (signal) => {
+    const requests = join(tmp, `requests-${signal}`);
+    execFileSync("mkfifo", [requests]);
+    const parent = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "run", loop, "--requests", requests, "--timeout", "600000"], { cwd, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    parent.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const exited = new Promise<[number | null, string | null]>((resolve) => parent.on("close", (code, sig) => resolve([code, sig])));
+    let children: number[] = [];
+    try {
+      await writeFile(requests, JSON.stringify([{ mbox: { name: "home" } }]));
+      children = cliChildrenOf(parent.pid as number);
+      expect(children).toHaveLength(1);
+      await sleep(1_000);
+      process.kill(children[0], signal);
+      expect(await exited).toEqual([null, signal]);
+    } finally {
+      for (const pid of [parent.pid as number, ...children]) if (running(pid)) process.kill(pid, "SIGKILL");
+    }
+    expect(stderr).toBe(`target-ps: the process running the scripts ended by ${signal}: it crashed or something outside sent it that signal\n`);
+  });
+
   // A crash ends the child by a signal too. V8 ends a process that runs out of memory with
   // SIGABRT after printing a FATAL ERROR, and the parent must not blame that on someone outside.
   it("does not blame a crash in the child on outside when it runs out of memory", { timeout: 60_000 }, () => {
