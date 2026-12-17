@@ -138,6 +138,16 @@ describe("runScript promise handling under the budget", () => {
     ["a job its species queued", unpinned(0, 200)],
     // The getter runs twice, once for the frozen promise and once inside S.
     ["both", unpinned(110, 200)],
+    // No getter: a data constructor whose species `then` calls, on a promise that is sealed,
+    // only made non-extensible, or given an own constructor that cannot be replaced.
+    ...[
+      ["sealed", "Object.seal(p); Promise.prototype.constructor = C;"],
+      ["not extensible", "Object.preventExtensions(p); Promise.prototype.constructor = C;"],
+      ["with its own constructor that cannot be replaced", "Object.defineProperty(p, 'constructor', { value: C });"],
+    ].map(([how, make]): [string, string] => [
+      `a species constructor, ${how}`,
+      `var p = Promise.resolve(1); function S(ex) { ${spin(200)} return new Promise(ex); } var C = {}; C[Symbol.species] = S; ${make}`,
+    ]),
   ];
 
   for (const [what, source] of overruns) {
