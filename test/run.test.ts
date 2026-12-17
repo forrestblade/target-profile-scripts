@@ -153,7 +153,10 @@ describe("runScript", () => {
 
 describe("runScript on thrown values with traps", () => {
   // Each of these hung the runner for good: the host read the value outside any time limit.
-  const run = (source: string) => runScript({ name: "trap", source }, {}, createVisitorState(), { timeoutMs: 300 });
+  // A case the runner gets through gets the roomy budget, which it does not spend. A case that
+  // hangs until the budget runs out gets 1 s: that is the body's room on a busy machine.
+  const run = (source: string, timeoutMs = roomy.timeoutMs) => runScript({ name: "trap", source }, {}, createVisitorState(), { timeoutMs });
+  const spends = 1_000;
 
   it("does not run a Proxy's getPrototypeOf trap on a thrown value or a rejection reason", () => {
     const proxy = "new Proxy({}, { getPrototypeOf: function () { for (;;) {} } })";
@@ -164,9 +167,11 @@ describe("runScript on thrown values with traps", () => {
   it("does not let Node read a stack getter or a get trap of a thrown value outside the budget", () => {
     // Node's vm reads `stack` of an exception that leaves runInContext, after the time limit.
     expect(run("throw { get stack() { for (;;) {} } };").error?.message).toBe("[object Object]");
-    expect(run("var e = new Error('s'); Object.defineProperty(e, 'stack', { get: function () { for (;;) {} } }); throw e;").error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(run("throw new Proxy({}, { get: function () { for (;;) {} } });").error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(run("return { toJSON: function () { throw new Proxy({}, { get: function () { for (;;) {} } }); } };").error?.message).toBe(
+    expect(run("var e = new Error('s'); Object.defineProperty(e, 'stack', { get: function () { for (;;) {} } }); throw e;", spends).error?.message).toBe(
+      "Script threw a value that cannot be read as text",
+    );
+    expect(run("throw new Proxy({}, { get: function () { for (;;) {} } });", spends).error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(run("return { toJSON: function () { throw new Proxy({}, { get: function () { for (;;) {} } }); } };", spends).error?.message).toBe(
       "returned value cannot be stored: Script threw a value that cannot be read as text",
     );
   });
@@ -181,7 +186,8 @@ describe("runScript on thrown values with traps", () => {
 });
 
 describe("runScript on a script that tampers with what the runner uses to describe a throw", () => {
-  const run = (source: string) => runScript({ name: "tamper", source }, {}, createVisitorState(), { timeoutMs: 300 });
+  // The runner gets through each of these without spending the budget; 300 ms ran out on a busy machine.
+  const run = (source: string) => runScript({ name: "tamper", source }, {}, createVisitorState(), roomy);
 
   it("does not use the script's array iterator", () => {
     // A hanging iterator hung the runner; a throwing one made runScript throw.
@@ -296,7 +302,8 @@ describe("runScript return values", () => {
 
   it("stores or refuses a very deep object, without throwing to the caller", () => {
     // Node 22 and 24 overflow the stack in JSON.stringify at this depth; Node 26 does not.
-    const { result, state } = run("var o = {}; for (var i = 0; i < 1e5; i++) o = { o: o }; return o;", 2_000);
+    // About 0.5 s on a busy Mac and over 2 s on a loaded Linux VM; nothing here spends the budget.
+    const { result, state } = run("var o = {}; for (var i = 0; i < 1e5; i++) o = { o: o }; return o;", 10_000);
     if (result.error) {
       expect(result.error.message).toMatch(/^returned value cannot be stored: .*call stack/i);
       expect(state.attributes.bad).toBe("keep");
