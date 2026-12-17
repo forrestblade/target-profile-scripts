@@ -319,12 +319,13 @@ function trackPromises(): { stop(): void; unchained(): Promise<unknown>[] } {
 // when the context's job queue is next drained. `then` reads the promise's
 // constructor, which a script could have made a getter; an own `constructor` of
 // undefined makes it use the built-in Promise without reading anything else.
-// Called twice. With `pin` it only sets that own constructor on each promise and
-// sets done[1] when every promise took it: Reflect.defineProperty on an ordinary
-// object with a descriptor of its own fields calls nothing and returns false on a
-// non-extensible promise or one whose constructor cannot be replaced. Without `pin`
-// it adds the handlers; when the lookup fails on a promise left unpinned, that promise
-// stays unhandled and is counted in failed. done[0] says every promise was gone through.
+// With `pin` it only sets that own constructor on each promise and sorts them into the
+// ones that took it and the ones that did not (the second and third arguments):
+// Reflect.defineProperty on an ordinary object with a descriptor of its own fields calls
+// nothing and returns false on a non-extensible promise or one whose constructor cannot be
+// replaced. Without `pin` it adds the handlers to the promises it is given; when the lookup
+// fails on a promise left unpinned, that promise stays unhandled and is counted in failed.
+// done[0] says every promise given was gone through.
 // The fulfilment handler returns undefined, never the script's value, which could be a
 // thenable by now, so the handlers queue nothing (docs/runner-limits.md).
 const SETTLE = `(function (then, apply, define, freeze) {
@@ -334,9 +335,10 @@ const SETTLE = `(function (then, apply, define, freeze) {
   return function (promises, reasons, failed, done, pin) {
     var i;
     if (pin) {
-      var pinned = true;
-      for (i = 0; i < promises.length; i++) if (!define(promises[i], "constructor", unset)) pinned = false;
-      done[1] = pinned;
+      for (i = 0; i < promises.length; i++) {
+        if (define(promises[i], "constructor", unset)) reasons[reasons.length] = promises[i];
+        else failed[failed.length] = promises[i];
+      }
       return;
     }
     for (i = 0; i < promises.length; i++) {
@@ -369,14 +371,14 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
  * then drains its job queue, which runs the handlers. Without it (the run already
  * failed, maybe on time) it runs no more of the script's jobs.
  *
- * When every promise's constructor was pinned, no script code can run in marking or
- * draining (docs/runner-limits.md), so both run with no time limit: no watchdog thread,
- * and a busy machine can neither time out a run that finished nor leave a rejection
- * to reach the process.
+ * No script code can run while a promise whose constructor was pinned is marked
+ * (docs/runner-limits.md), so those are marked first with no time limit: no watchdog
+ * thread, and a busy machine can neither time out a run that finished nor leave one of
+ * them to reach the process. When every promise was pinned, draining has no limit either.
  *
- * Otherwise marking may run a getter the script hid, so both steps get what is left of the
- * budget and at least their floor. If that getter never returns, this throws the timeout
- * error and the promises not yet marked can still reach the process. Node reports a
+ * Otherwise marking the rest may run a getter the script hid, so that and draining get what
+ * is left of the budget and at least their floor. If that getter never returns, this throws
+ * the timeout error and the unpinned promises not yet marked can still reach the process. Node reports a
  * time-out whenever its watchdog fired, also when the process was paused after the work
  * was done, so marking that went through every promise is not timed out. The floors are
  * not the script's time: a run that ends past the budget then times out.
@@ -384,17 +386,21 @@ export const VM_TIMEOUT_MAX_MS = 4_294_967_295;
 function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, clock: Budget, read: boolean): { reasons: unknown[]; unhandled: number } {
   const reasons: unknown[] = [];
   const failed: unknown[] = [];
-  const done = [false, false];
+  const done = [false];
   if (typeof fn !== "function" || promises.length === 0) return { reasons, unhandled: 0 };
   const timeout = (floor: number) => Math.min(Math.max(floor, Math.floor(clock.limitMs - clock.elapsed())), VM_TIMEOUT_MAX_MS);
+  const pinned: Promise<unknown>[] = [];
+  const loose: Promise<unknown>[] = [];
   try {
-    caller.call = [fn, promises, reasons, failed, done, true];
+    caller.call = [fn, promises, pinned, loose, done, true];
     CALL.runInContext(caller);
-    caller.call[5] = false;
-    if (done[1]) {
-      CALL.runInContext(caller);
+    caller.call = [fn, pinned, reasons, failed, done, false];
+    if (pinned.length > 0) CALL.runInContext(caller);
+    if (loose.length === 0) {
       if (read) DRAIN.runInContext(context);
     } else {
+      done[0] = false;
+      caller.call = [fn, loose, reasons, failed, done, false];
       try {
         CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) });
       } catch (e) {

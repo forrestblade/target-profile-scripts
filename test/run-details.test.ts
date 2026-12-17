@@ -249,8 +249,8 @@ describe("runScript promise handling after a time-out", () => {
     expect(r?.error?.message).toBe("Script execution timed out after 100ms");
   });
 
-  /** The time limit of each step settle runs: pin, mark and drain, in order. */
-  function stepTimeouts(source: string, timeoutMs: number): { result: RunResult; steps: [string, number | undefined][] } {
+  /** The time limit of each step settle runs: pin, mark (the pinned promises, then the rest) and drain, in order. */
+  function stepTimeouts(source: string, timeoutMs: number, count = 3): { result: RunResult; steps: [string, number | undefined][] } {
     const original = vm.Script.prototype.runInContext;
     const steps: [string, number | undefined][] = [];
     const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
@@ -261,8 +261,8 @@ describe("runScript promise handling after a time-out", () => {
       return original.call(this, context, options);
     });
     try {
-      // Whatever runs after the three steps (describing a reason) is not settle's.
-      return { result: runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs }), steps: steps.slice(0, 3) };
+      // Whatever runs after settle's steps (describing a reason) is not settle's.
+      return { result: runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs }), steps: steps.slice(0, count) };
     } finally {
       spy.mockRestore();
     }
@@ -286,6 +286,17 @@ describe("runScript promise handling after a time-out", () => {
     expect(steps[0][1]).toBeUndefined();
     expect(steps[1][1]).toBeGreaterThanOrEqual(250);
     expect(steps[2][1]).toBeGreaterThanOrEqual(250);
+  });
+
+  it("marks the pinned promises with no time limit before the ones that could not be pinned", () => {
+    // One frozen promise must not put the others under the floor: marking many of them could
+    // run out of time part way and leave the rest to reach the process.
+    const { steps } = stepTimeouts("Promise.reject(new Error('a')); var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 100, 4);
+    expect(steps.map(([step]) => step)).toEqual(["pin", "mark", "mark", "drain"]);
+    expect(steps[0][1]).toBeUndefined();
+    expect(steps[1][1]).toBeUndefined();
+    expect(steps[2][1]).toBeGreaterThanOrEqual(250);
+    expect(steps[3][1]).toBeGreaterThanOrEqual(250);
   });
 
   for (const step of ["mark", "drain"] as const) {
@@ -343,14 +354,15 @@ describe("runScript promise handling when Node reports a time-out after the step
   // can be paused after a step's work is done and before the watchdog is stopped; the
   // timer then fires and Node throws its time-out for work that finished. This stands
   // in for that: the step runs, then Node's time-out error is thrown. Only a promise whose
-  // constructor could not be pinned (here a frozen one) gets steps with a time limit.
+  // constructor could not be pinned (here a frozen one) gets steps with a time limit, and only
+  // a step with a time limit can time out.
   function lateWatchdog(step: "mark" | "drain", source: string): RunResult {
     const original = vm.Script.prototype.runInContext;
     let marked = false;
     let fired = false;
     const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
       const call = (context as { call?: unknown[] }).call;
-      const marking = Array.isArray(call) && call[5] === false;
+      const marking = Array.isArray(call) && call[5] === false && typeof options === "object" && options.timeout !== undefined;
       const draining = marked && !Array.isArray(call);
       const out = original.call(this, context, options);
       if (marking) marked = true;
@@ -461,6 +473,18 @@ describe("runScript promise handling against a script that tries to run code in 
     // promise took the pin, so marking has no time limit, and the run failed, so nothing may drain
     // that queue: draining it would run the script's job with no time limit.
     { what: "a job left queued by a body that timed out", source: `Promise.resolve().then(${F}); for (;;) {}`, expect: "timed out" },
+    // One promise that cannot be pinned must not take the no-limit marking from the others: the
+    // body spends most of its budget, so marking 200,000 promises under what is left would stop
+    // part way and leak the rest. Whether the run then times out depends on the machine's speed.
+    {
+      what: "200,000 rejected promises beside one that cannot be pinned",
+      source:
+        "var t = Date.now(); for (var i = 0; i < 2e5 && Date.now() - t < 1500; i++) Promise.reject(1);" +
+        "Object.preventExtensions(Promise.resolve(0)); while (Date.now() - t < 2500) {} return 'kept';",
+      expect: "kept or timed out",
+      withinMs: 20_000,
+      timeoutMs: 3_000,
+    },
     // A promise whose constructor cannot be pinned: the runner may run its getter, under a time limit.
     {
       what: "an own constructor getter that cannot be replaced",
@@ -491,6 +515,9 @@ describe("runScript promise handling against a script that tries to run code in 
         expect(r.stored, what).toBe("kept");
       } else if (want === "timed out") {
         expect(r.error, what).toMatch(/^Script execution timed out after \d+ms$/);
+      } else if (want === "kept or timed out") {
+        if (r.error === undefined) expect(r.stored, what).toBe("kept");
+        else expect(r.error, what).toMatch(/^Script execution timed out after \d+ms$/);
       } else if (want === "store timed out") {
         expect(r.error, what).toMatch(/^returned value cannot be stored: Script execution timed out after \d+ms$/);
       } else {
