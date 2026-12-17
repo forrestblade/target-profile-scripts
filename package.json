@@ -2,27 +2,66 @@
   "name": "target-profile-scripts",
   "version": "0.1.0",
   "description": "Adobe Target profile scripts you can run and test locally: a runtime that mirrors Target's documented script API, a linter for Target's limits, and a library of reusable scripts.",
+  "keywords": [
+    "adobe-target",
+    "profile-scripts",
+    "personalization",
+    "linter",
+    "testing",
+    "cli"
+  ],
   "type": "module",
   "license": "MIT",
   "author": "Forrest Blade <mail@forrestblade.com>",
-  "repository": "github:forrestblade/target-profile-scripts",
-  "engines": { "node": "^22.12.0 || ^24.0.0 || >=26.0.0" },
-  "files": ["dist", "scripts"],
-  "exports": { ".": "./dist/index.js" },
-  "bin": { "tps": "./dist/cli.js" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/forrestblade/target-profile-scripts.git"
+  },
+  "homepage": "https://github.com/forrestblade/target-profile-scripts#readme",
+  "bugs": "https://github.com/forrestblade/target-profile-scripts/issues",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
+  "files": [
+    "dist",
+    "scripts"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./scripts/*": "./scripts/*"
+  },
+  "bin": {
+    "target-ps": "./dist/cli.js",
+    "target-profile-scripts": "./dist/cli.js"
+  },
   "scripts": {
+    "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "lint:scripts": "tsx src/cli.ts lint scripts/*.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "coverage": "vitest run --coverage",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "fast-check": "^4.11.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^5.1.0"
   },
   "dependencies": {
     "acorn": "^8.14.0"
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false
   }
 }

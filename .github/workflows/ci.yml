@@ -5,20 +5,36 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - name: Test with coverage
+        run: npm run coverage
+      - name: Coverage summary
+        if: matrix.node == 26
+        run: node .github/scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
       - run: npm run build
       - run: node dist/cli.js lint scripts/*.js
+      - name: Check what npm pack would ship
+        run: node .github/scripts/pack-check.mjs
+      - name: Pack, install and smoke-test the tarball
+        run: .github/scripts/pack-smoke.sh

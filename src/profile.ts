@@ -23,6 +23,8 @@ export interface Geolocation {
 export interface Mobile {
   isTablet: boolean;
   isMobilePhone: boolean;
+  /** Device maker, for example "Apple". Adobe's browser docs use it in place of the retired iPhone/iPad browser types. */
+  deviceVendor: string;
 }
 
 export interface ProfileInput {
@@ -71,7 +73,7 @@ export function createProfile(input: ProfileInput = {}): TargetProfile {
     param: get,
     parameter: get,
     geolocation: Object.freeze({ ...emptyGeo, ...input.geolocation }),
-    mobile: Object.freeze({ isTablet: false, isMobilePhone: false, ...input.mobile }),
+    mobile: Object.freeze({ isTablet: false, isMobilePhone: false, deviceVendor: "", ...input.mobile }),
     browserTime: input.browserTime ?? "",
     averageDaysBetweenVisits: input.averageDaysBetweenVisits ?? 0,
     sessionCount: input.sessionCount ?? 0,

@@ -24,6 +24,13 @@ export interface Simulation {
 export interface SimulateOptions extends RunOptions {
   /** `user.*` values the visitor already has before the first request. */
   initialAttributes?: Record<string, unknown>;
+  /**
+   * Days of inactivity after which Target drops the visitor's profile. Adobe's
+   * default is 14 and it can be extended to 90. When set, a gap between two
+   * requests' `now` longer than this clears every `user.*` value, local and
+   * profile parameter, as for a new visitor. Unset means the profile never expires.
+   */
+  profileLifetimeDays?: number;
 }
 
 export function simulate(scripts: ProfileScript[], requests: RequestInput[], options: SimulateOptions = {}): Simulation {
@@ -31,13 +38,26 @@ export function simulate(scripts: ProfileScript[], requests: RequestInput[], opt
   const steps: StepResult[] = [];
   const errors: Simulation["errors"] = [];
 
+  const lifetimeMs = options.profileLifetimeDays !== undefined ? options.profileLifetimeDays * 86_400_000 : undefined;
+  let lastSeen: number | undefined;
+
   requests.forEach((request, i) => {
+    if (lifetimeMs !== undefined && request.now !== undefined) {
+      if (lastSeen !== undefined && request.now - lastSeen > lifetimeMs) expire(state);
+      lastSeen = request.now;
+    }
     const results = scripts.map((script) => runScript(script, request, state, options));
     results.filter((r) => r.error).forEach((result) => errors.push({ step: i, result }));
     steps.push({ request, results, attributes: { ...state.attributes } });
   });
 
   return { state, steps, errors };
+}
+
+function expire(state: VisitorState): void {
+  for (const bag of [state.attributes, state.locals, state.profileParams] as Record<string, unknown>[]) {
+    for (const key of Object.keys(bag)) delete bag[key];
+  }
 }
 
 /** A visitor's journey as a small builder, for readable tests. */
