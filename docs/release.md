@@ -12,7 +12,7 @@ Steps 1 to 4 go through a pull request on GitHub; nothing is pushed to `main` di
 
 ### 1. Open the pull request
 
-Agent work lives on local `agent/<topic>` branches in a straight line on top of `main`. The release goes out from the top one, the branch that contains all the others; a pull request from any branch below it leaves out the commits above it. Find it rather than trusting a name written here, because new agent work moves it:
+Agent work lives on local `agent/<topic>` branches in a straight line, each one starting where an earlier one ends. The pull request goes out from the top one, the branch that contains all the others; a pull request from any branch below it leaves out the commits above it. Find it rather than trusting a name written here, because new agent work moves it:
 
     top=$(git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r b; do
       git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r o; do
@@ -26,7 +26,7 @@ Agent work lives on local `agent/<topic>` branches in a straight line on top of 
     git push origin "$top:refs/heads/$top"
     gh pr create --repo forrestblade/target-profile-scripts --base main --head "$top" --title "..." --body-file notes.md
 
-Before the push, read the whole diff against `main` for tokens, private data and paths under `/Users`.
+Before the push, read the whole diff against `main`, and the commits it adds (`git log -p main..$top`, since their history goes public too), for secrets, tokens, private or customer data and paths under `/Users`.
 
 ### 2. Date the release
 
@@ -65,7 +65,7 @@ The pull request is merged only after two passes, each by someone who did not wr
 
     gh run watch --exit-status $(gh run list --repo forrestblade/target-profile-scripts --branch main --limit 1 --json databaseId --jq '.[0].databaseId')
 
-Then bring the local `main` up to date: `git switch main && git pull --ff-only`.
+Then bring the local `main` up to date without switching branches, since other agents may be working in the same checkout: `git fetch origin main:main`. It refuses if `main` is checked out in some worktree or has commits `origin/main` does not; leave that to Forrest.
 
 ### 5. Tag (Forrest)
 
