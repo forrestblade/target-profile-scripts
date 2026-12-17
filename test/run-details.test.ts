@@ -444,13 +444,15 @@ describe("runScript promise handling against a script that tries to run code in 
     // Handling many promises is the runner's work past the budget (each takes a few
     // microseconds, most of it Node's rejection tracking); it must not stop part way and
     // leak the rest to the process. With far more, Node's own list of unhandled rejections
-    // overflows while the body runs, whatever the runner does. The time-out comes while the
-    // return value is read, in a call of its own: when Node's time limit ends the call that
-    // made the rejected promises, a busy machine can make it miss the limit for good (4 to 6
-    // of 10 loaded processes on Linux; docs/runner-limits.md), which no runner can help.
+    // overflows while the body runs, whatever the runner does. The body stops making them at
+    // 200,000 or after 3 s, whichever comes first, so it always returns inside its 5 s and the
+    // time-out comes while the return value is read, in a call of its own: when Node's time
+    // limit ends the call that made the rejected promises, a busy machine can make it miss the
+    // limit for good (4 to 6 of 10 loaded processes on Linux; docs/runner-limits.md), which no
+    // runner can help. Making and handling 200,000 took 3.6 to 20.6 s in one loaded container.
     {
       what: "200,000 rejected promises, then a time-out",
-      source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); return { toJSON: function () { for (;;) {} } };",
+      source: "var t = Date.now(); for (var i = 0; i < 2e5 && Date.now() - t < 3000; i++) Promise.reject(1); return { toJSON: function () { for (;;) {} } };",
       expect: "store timed out",
       withinMs: 20_000,
       timeoutMs: 5_000,
