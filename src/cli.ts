@@ -4,9 +4,7 @@ import { writeSync } from "node:fs";
 import { constants } from "node:os";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { main } from "./command.js";
 import { hardStop, type Note } from "./hardstop.js";
-import { scriptWatch } from "./run.js";
 
 // The parent puts its process id in the child's environment under this name, so a value a
 // user happened to set does not make a run write its notes to a file descriptor it never opened.
@@ -71,6 +69,9 @@ if (!isChild && process.argv.slice(2).includes("run")) {
     }
   });
 } else {
+  // Loaded here, not at the top: the parent of a run needs none of it.
+  const { main } = await import("./command.js");
+  const { scriptWatch } = await import("./run.js");
   if (isChild) {
     // Synchronous writes: the child may be stuck in a script right after one.
     const note = (n: Note) => writeSync(3, `${JSON.stringify(n)}\n`);
