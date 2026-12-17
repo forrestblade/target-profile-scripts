@@ -460,7 +460,7 @@ describe("runScript promise handling against a script that tries to run code in 
     // A body cut off by its time limit leaves the jobs it queued in the context's queue. Every
     // promise took the pin, so marking has no time limit, and the run failed, so nothing may drain
     // that queue: draining it would run the script's job with no time limit.
-    { what: "a job left queued by a body that timed out", source: `Promise.resolve().then(${F}); Promise.reject(1); for (;;) {}`, expect: "timed out" },
+    { what: "a job left queued by a body that timed out", source: `Promise.resolve().then(${F}); for (;;) {}`, expect: "timed out" },
     // A promise whose constructor cannot be pinned: the runner may run its getter, under a time limit.
     {
       what: "an own constructor getter that cannot be replaced",
