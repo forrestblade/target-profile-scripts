@@ -23,6 +23,25 @@ async function countingLeaks(body: () => void): Promise<number> {
   }
 }
 
+/** The time limit of each step settle runs: pin, mark (the pinned promises, then the rest) and drain, in order. */
+function stepTimeouts(source: string, timeoutMs: number, count = 3): { result: RunResult; steps: [string, number | undefined][] } {
+  const original = vm.Script.prototype.runInContext;
+  const steps: [string, number | undefined][] = [];
+  const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
+    const call = (context as { call?: unknown[] }).call;
+    const timeout = typeof options === "object" ? options.timeout : undefined;
+    if (Array.isArray(call)) steps.push([call[5] === true ? "pin" : "mark", timeout]);
+    else if (steps.length > 0) steps.push(["drain", timeout]);
+    return original.call(this, context, options);
+  });
+  try {
+    // Whatever runs after settle's steps (describing a reason) is not settle's.
+    return { result: runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs }), steps: steps.slice(0, count) };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describe("runScript request details", () => {
   it("takes only mbox params named profile.<name> as profile params", () => {
     const r = run("return [profile.param('tier'), profile.param('favoriteColor'), profile.param(''), profile.param('profile.tier')];", {
@@ -192,11 +211,15 @@ describe("runScript promise handling under the budget", () => {
     const source =
       "var t = Date.now(); while (Date.now() - t < 300) {}" +
       "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
-    let r: ReturnType<typeof runScript> | undefined;
+    let out: ReturnType<typeof stepTimeouts> | undefined;
     // That one promise is not handled and reaches the process (docs/runner-limits.md).
-    expect(await countingLeaks(() => (r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 600 })))).toBe(1);
-    expect(r?.error?.message).toBe("Script execution timed out after 600ms");
-    expect(r?.durationMs).toBeLessThan(800);
+    // The body spins 300 ms of the 1 s budget, so up to 700 ms are left, and a busy machine has
+    // that much room to pause before the promise is frozen.
+    expect(await countingLeaks(() => (out = stepTimeouts(source, 1_000)))).toBe(1);
+    expect(out?.result.error?.message).toBe("Script execution timed out after 1000ms");
+    // The limit marking got, not the run's time: a paused machine makes that longer, not this.
+    expect(out?.steps.map(([step]) => step)).toEqual(["pin", "mark"]);
+    expect(out?.steps[1][1]).toBeLessThanOrEqual(700);
   });
 });
 
@@ -249,28 +272,9 @@ describe("runScript promise handling after a time-out", () => {
     expect(r?.error?.message).toBe("Script execution timed out after 100ms");
   });
 
-  /** The time limit of each step settle runs: pin, mark (the pinned promises, then the rest) and drain, in order. */
-  function stepTimeouts(source: string, timeoutMs: number, count = 3): { result: RunResult; steps: [string, number | undefined][] } {
-    const original = vm.Script.prototype.runInContext;
-    const steps: [string, number | undefined][] = [];
-    const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
-      const call = (context as { call?: unknown[] }).call;
-      const timeout = typeof options === "object" ? options.timeout : undefined;
-      if (Array.isArray(call)) steps.push([call[5] === true ? "pin" : "mark", timeout]);
-      else if (steps.length > 0) steps.push(["drain", timeout]);
-      return original.call(this, context, options);
-    });
-    try {
-      // Whatever runs after settle's steps (describing a reason) is not settle's.
-      return { result: runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs }), steps: steps.slice(0, count) };
-    } finally {
-      spy.mockRestore();
-    }
-  }
-
   it("pins, marks and drains with no time limit when every constructor took the pin", () => {
-    const { result, steps } = stepTimeouts("Promise.reject(new Error('gone')); return 1;", 100);
-    // Not the reason: describing it gets what is left of 100 ms, which a busy machine can use up.
+    const { result, steps } = stepTimeouts("Promise.reject(new Error('gone')); return 1;", roomy.timeoutMs);
+    // Not the reason: describing it gets what is left of the budget, which a busy machine can use up.
     expect(result.error?.message).toMatch(/^script "s" left a promise rejected that nothing handled: /);
     expect(steps).toEqual([
       ["pin", undefined],
@@ -334,18 +338,24 @@ describe("runScript promise handling after a time-out", () => {
     const source =
       "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
     let out: ReturnType<typeof stepTimeouts> | undefined;
-    expect(await countingLeaks(() => (out = stepTimeouts(source, 100)))).toBe(1);
-    expect(out?.result.error?.message).toBe("Script execution timed out after 100ms");
+    // The getter spends the budget; 1 s lets a busy machine finish the body before it is spent.
+    expect(await countingLeaks(() => (out = stepTimeouts(source, 1_000)))).toBe(1);
+    expect(out?.result.error?.message).toBe("Script execution timed out after 1000ms");
     expect(out?.steps.map(([step]) => step)).toEqual(["pin", "mark"]);
   });
 
   it("gives a constructor getter that never returns a bounded time once the budget is spent", async () => {
     const source =
       "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); for (;;) {}";
-    let r: ReturnType<typeof runScript> | undefined;
-    expect(await countingLeaks(() => (r = runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs: 100 })))).toBe(1);
-    expect(r?.error?.message).toBe("Script execution timed out after 100ms");
-    expect(r?.durationMs).toBeLessThan(1_000);
+    let out: ReturnType<typeof stepTimeouts> | undefined;
+    // The body spends the budget; 1 s lets a busy machine freeze the promise first.
+    expect(await countingLeaks(() => (out = stepTimeouts(source, 1_000)))).toBe(1);
+    expect(out?.result.error?.message).toBe("Script execution timed out after 1000ms");
+    // With the budget spent, marking gets its floor and no more, however long the run took.
+    expect(out?.steps).toEqual([
+      ["pin", undefined],
+      ["mark", 250],
+    ]);
   });
 });
 
