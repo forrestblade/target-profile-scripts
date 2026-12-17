@@ -608,8 +608,11 @@ describe("runScript watcher", () => {
     // The body, marking and draining; the reason, a number, is turned into text outside the context.
     const notes = watched("Object.preventExtensions(Promise.reject(1)); return 1;", roomy.timeoutMs);
     expect(notes.map(([n]) => n)).toEqual(["start", "limit", "free", "limit", "free", "limit", "free", "end"]);
-    // Each is told the limit its call gets. The 250 ms floors themselves are checked above
-    // ("gives marking and draining at least 250 ms ..."), where the budget is spent on purpose.
-    for (const [n, ms] of notes) if (n === "limit") expect(ms as number).toBeLessThanOrEqual(roomy.timeoutMs);
+    // Each is told the limit its call gets: at most the budget, and for marking and draining
+    // (the second and third) at least their 250 ms floor, which holds on any machine however
+    // loaded. A watcher told less than the call gets would kill a healthy child.
+    const limits = notes.filter(([n]) => n === "limit").map(([, ms]) => ms as number);
+    for (const ms of limits) expect(ms).toBeLessThanOrEqual(roomy.timeoutMs);
+    for (const ms of limits.slice(1, 3)) expect(ms).toBeGreaterThanOrEqual(250);
   });
 });
