@@ -112,6 +112,11 @@ describe("runScript", () => {
     expect(run("throw { message: 'm', name: 'Custom' };").error).toMatchObject({ message: "m", name: "Custom" });
     expect(run("String = function () { for (;;) {} }; throw 5;").error?.message).toBe("5");
     expect(run("String = function () { for (;;) {} }; throw Symbol('s');").error?.message).toBe("Symbol(s)");
+    // A function is not a primitive: String() of it calls its toString, the script's code, so
+    // it is read in the script's context. Read in the runner, this throw would reach the caller.
+    expect(run("var f = function () {}; f.toString = function () { throw 1; }; throw f;").error?.message).toBe(
+      "Script threw a value that cannot be read as text",
+    );
   });
 
   it("does not hang on a thrown value whose getter never returns", () => {
