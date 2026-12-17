@@ -29,7 +29,8 @@ describe("trafficBucket", () => {
     }
     // Each quarter should hold about 200 (standard deviation about 12); 140 is 5 below.
     for (const c of counts) expect(c).toBeGreaterThan(140);
-  });
+    // 800 sandboxes took 57 s in a loaded Linux container (load 16).
+  }, 120_000);
 
   it("replaces a stored value that is not a whole number 0-99", () => {
     for (const bad of [100, -1, 12.5, "12", null]) {

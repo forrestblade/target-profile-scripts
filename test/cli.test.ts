@@ -42,7 +42,8 @@ describe("CLI", () => {
     const bad = run("--lifetime", "soon");
     expect(bad.status).toBe(2);
     expect(bad.stderr).toContain("--lifetime");
-  });
+    // Four CLI runs of up to 20 s each; under load they took 36 s together.
+  }, 90_000);
 
   it("fails non-ES5 syntax with exit code 1", () => {
     const result = cli("lint", "test/fixtures/non-es5.js");

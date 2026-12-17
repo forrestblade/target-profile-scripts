@@ -499,7 +499,8 @@ describe("runScript promise handling against a script that tries to run code in 
       expect(r.leaked, what).toBe(0);
       expect(r.ms, what).toBeLessThan(withinMs);
     });
-  });
+    // Longer than the child's own 60 s, so a stuck child is named instead of a bare test time-out.
+  }, 90_000);
 });
 
 describe("runScript method results", () => {
