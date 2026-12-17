@@ -152,12 +152,30 @@ export function runScript(
 }
 
 /**
- * Told when each script starts and ends. Node can lose a time limit for good
- * (docs/runner-limits.md), and nothing on the thread that runs the script can stop it
- * then; the command line runs on a worker thread and its main thread uses this to stop
- * the worker. Not exported from the package.
+ * Told when each script starts and ends, and around each call into the script's context
+ * that has a time limit (`limit` with its milliseconds before, `free` after). Node can lose
+ * a time limit for good (docs/runner-limits.md), and nothing in the process that runs the
+ * script can stop it then; the command line runs scripts in a child process and its parent
+ * uses this to kill the child when such a call outlives its limit. The runner's own steps
+ * with no time limit, which can take seconds after a long budget, are left out on purpose.
+ * Not exported from the package.
  */
-export const scriptWatch: { start?: (name: string, timeoutMs: number) => void; end?: () => void } = {};
+export const scriptWatch: {
+  start?: (name: string, timeoutMs: number) => void;
+  limit?: (ms: number) => void;
+  free?: () => void;
+  end?: () => void;
+} = {};
+
+/** Runs a call that has a time limit of `ms`, with the watcher told before and after. */
+function limited<T>(ms: number, call: () => T): T {
+  scriptWatch.limit?.(ms);
+  try {
+    return call();
+  } finally {
+    scriptWatch.free?.();
+  }
+}
 
 function run(script: ProfileScript, request: RequestInput, state: VisitorState, timeoutMs: number): RunResult {
   const sandbox = createSandbox(script.name, request, state);
@@ -402,11 +420,15 @@ function settle(fn: unknown, promises: Promise<unknown>[], context: vm.Context, 
       done[0] = false;
       caller.call = [fn, loose, reasons, failed, done, false];
       try {
-        CALL.runInContext(caller, { timeout: timeout(MARK_FLOOR_MS) });
+        const ms = timeout(MARK_FLOOR_MS);
+        limited(ms, () => CALL.runInContext(caller, { timeout: ms }));
       } catch (e) {
         if (!isTimeout(e) || !done[0]) throw e;
       }
-      if (read) DRAIN.runInContext(context, { timeout: timeout(DRAIN_FLOOR_MS) });
+      if (read) {
+        const ms = timeout(DRAIN_FLOOR_MS);
+        limited(ms, () => DRAIN.runInContext(context, { timeout: ms }));
+      }
       if (read && clock.elapsed() > clock.limitMs) throw clock.timedOut();
     }
   } catch (e) {
@@ -508,7 +530,8 @@ function isTimeout(e: unknown): boolean {
 function inContext(code: string, context: vm.Context, clock: Budget): unknown {
   let out: unknown[];
   try {
-    out = vm.runInContext(`(function () { try { return [false, ${code}]; } catch (e) { return [true, e]; } })()`, context, { timeout: clock.left() });
+    const ms = clock.left();
+    out = limited(ms, () => vm.runInContext(`(function () { try { return [false, ${code}]; } catch (e) { return [true, e]; } })()`, context, { timeout: ms }) as unknown[]);
   } catch (e) {
     if (isTimeout(e)) throw clock.timedOut();
     throw e;

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { runScript, type RequestInput, type RunResult } from "../src/run.js";
+import { runScript, scriptWatch, type RequestInput, type RunResult } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
 
 const roomy = { timeoutMs: 2_000 };
@@ -533,5 +533,44 @@ describe("runScript promise handling against a script that tries to run code in 
 describe("runScript method results", () => {
   it("gives the script undefined, not null, from a method that returns nothing", () => {
     expect(run("return user.setLocal('a', 1) === undefined;").value).toBe(true);
+  });
+});
+
+// The command line kills a run whose script outlives a time limit (src/hardstop.ts), so it
+// must hear of every call that has one and of no step without: the runner's work after a
+// script, which can take seconds after a long budget, has none and must not be cut off.
+describe("runScript watcher", () => {
+  function watched(source: string, timeoutMs: number): unknown[][] {
+    const notes: unknown[][] = [];
+    scriptWatch.start = (name, ms) => notes.push(["start", name, ms]);
+    scriptWatch.limit = (ms) => notes.push(["limit", ms]);
+    scriptWatch.free = () => notes.push(["free"]);
+    scriptWatch.end = () => notes.push(["end"]);
+    try {
+      runScript({ name: "s", source }, {}, createVisitorState(), { timeoutMs });
+    } finally {
+      for (const key of ["start", "limit", "free", "end"] as const) delete scriptWatch[key];
+    }
+    return notes;
+  }
+
+  it("brackets the body, and nothing after it, when every promise took the pin", () => {
+    const notes = watched("for (var i = 0; i < 1e5; i++) Promise.resolve(1); for (;;) {}", 300);
+    expect(notes).toEqual([["start", "s", 300], ["limit", expect.any(Number)], ["free"], ["end"]]);
+    expect(notes[1][1] as number).toBeLessThanOrEqual(300);
+  });
+
+  it("brackets each call that reads the script's values", () => {
+    const notes = watched("return { a: 1 };", 300);
+    expect(notes.map(([n]) => n)).toEqual(["start", "limit", "free", "limit", "free", "end"]);
+    for (const [n, ms] of notes) if (n === "limit") expect(ms as number).toBeLessThanOrEqual(300);
+  });
+
+  it("brackets marking and draining a promise that could not be pinned, with their floors", () => {
+    // The body, marking and draining; the reason, a number, is turned into text outside the context.
+    const notes = watched("Object.preventExtensions(Promise.reject(1)); return 1;", 300);
+    expect(notes.map(([n]) => n)).toEqual(["start", "limit", "free", "limit", "free", "limit", "free", "end"]);
+    // Marking and draining get at least 250 ms even when the budget is spent.
+    expect(notes.filter(([n]) => n === "limit").slice(1, 3).every(([, ms]) => (ms as number) >= 250)).toBe(true);
   });
 });
