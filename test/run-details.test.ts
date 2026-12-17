@@ -475,13 +475,14 @@ describe("runScript promise handling against a script that tries to run code in 
     { what: "a job left queued by a body that timed out", source: `Promise.resolve().then(${F}); for (;;) {}`, expect: "timed out" },
     // One promise that cannot be pinned must not take the no-limit marking from the others: the
     // body spends most of its budget, so marking 200,000 promises under what is left would stop
-    // part way and leak the rest. Whether the run then times out depends on the machine's speed.
+    // part way and leak the rest. Every promise it made is rejected, so a run that finishes in time
+    // reports them; whether it times out instead depends on the machine's speed.
     {
       what: "200,000 rejected promises beside one that cannot be pinned",
       source:
         "var t = Date.now(); for (var i = 0; i < 2e5 && Date.now() - t < 1500; i++) Promise.reject(1);" +
         "Object.preventExtensions(Promise.resolve(0)); while (Date.now() - t < 2500) {} return 'kept';",
-      expect: "kept or timed out",
+      expect: "left many rejected or timed out",
       withinMs: 20_000,
       timeoutMs: 3_000,
     },
@@ -515,9 +516,8 @@ describe("runScript promise handling against a script that tries to run code in 
         expect(r.stored, what).toBe("kept");
       } else if (want === "timed out") {
         expect(r.error, what).toMatch(/^Script execution timed out after \d+ms$/);
-      } else if (want === "kept or timed out") {
-        if (r.error === undefined) expect(r.stored, what).toBe("kept");
-        else expect(r.error, what).toMatch(/^Script execution timed out after \d+ms$/);
+      } else if (want === "left many rejected or timed out") {
+        expect(r.error, what).toMatch(/^(script "s" left [1-9]\d* promises rejected that nothing handled; the first: 1|Script execution timed out after \d+ms)$/);
       } else if (want === "store timed out") {
         expect(r.error, what).toMatch(/^returned value cannot be stored: Script execution timed out after \d+ms$/);
       } else {
