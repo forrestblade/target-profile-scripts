@@ -437,6 +437,10 @@ describe("runScript promise handling against a script that tries to run code in 
     // empty loop: when it ends a loop that makes rejected promises, Node can miss it for
     // seconds or for good (docs/runner-limits.md), which no runner can help.
     { what: "200,000 rejected promises, then a time-out", source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); for (;;) {}", expect: "timed out", withinMs: 20_000, timeoutMs: 5_000 },
+    // A body cut off by its time limit leaves the jobs it queued in the context's queue. Every
+    // promise took the pin, so marking has no time limit, and the run failed, so nothing may drain
+    // that queue: draining it would run the script's job with no time limit.
+    { what: "a job left queued by a body that timed out", source: `Promise.resolve().then(${F}); Promise.reject(1); for (;;) {}`, expect: "timed out" },
     // A promise whose constructor cannot be pinned: the runner may run its getter, under a time limit.
     {
       what: "an own constructor getter that cannot be replaced",
