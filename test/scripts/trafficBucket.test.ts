@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Journey } from "../../src/simulate.js";
-import { roomy, script } from "../helpers.js";
+import { cpuLimit, roomy, script } from "../helpers.js";
 
 const bucket = script("trafficBucket");
 
@@ -29,8 +29,8 @@ describe("trafficBucket", () => {
     }
     // Each quarter should hold about 200 (standard deviation about 12); 140 is 5 below.
     for (const c of counts) expect(c).toBeGreaterThan(140);
-    // 800 sandboxes took 57 s in a loaded Linux container (load 16).
-  }, 120_000);
+    // 800 sandboxes: 17 s on a busy Mac, up to 112 s with two suites in loaded Linux VMs.
+  }, cpuLimit(17_000));
 
   it("replaces a stored value that is not a whole number 0-99", () => {
     for (const bad of [100, -1, 12.5, "12", null]) {

@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { LIMITS, RULES, lint, lintAll, type LintResult } from "../src/lint.js";
 import { es5Script } from "./arbitraries.js";
+import { cpuLimit } from "./helpers.js";
 
 const rulesOf = (r: LintResult) => r.problems.map((p) => p.rule);
 
@@ -29,7 +30,7 @@ describe("lint on random valid scripts", () => {
         }
       }),
     );
-  });
+  }, cpuLimit(3_400));
 
   it("finds no errors in scripts that are valid ES5 and declare every name they read", () => {
     fc.assert(
@@ -47,7 +48,7 @@ describe("lint on random valid scripts", () => {
         expect(lintAll([{ name: "s", source }]).scripts[0]).toEqual(once);
       }),
     );
-  });
+  }, cpuLimit(2_700));
 
   it("never throws on arbitrary text or on cut-off scripts, and calls broken input an es5-syntax error", () => {
     const text = fc.oneof(
@@ -75,7 +76,7 @@ describe("length limit at the boundary", () => {
         expect(rulesOf(lint(padTo(source, limit + 1), { maxLength: limit }))).toContain("max-length");
       }),
     );
-  });
+  }, cpuLimit(2_900));
 
   it("uses Adobe's 1,300 characters by default", () => {
     fc.assert(
@@ -84,7 +85,7 @@ describe("length limit at the boundary", () => {
         expect(rulesOf(lint(padTo(source, 1301)))).toContain("max-length");
       }),
     );
-  });
+  }, cpuLimit(3_000));
 
   it("counts the length of a script that does not parse too", () => {
     fc.assert(
@@ -107,7 +108,7 @@ describe("instruction and account limits at the boundary", () => {
         expect(rulesOf(lint(source, { maxInstructions: estimate - 1 }))).toContain("instruction-estimate");
       }),
     );
-  });
+  }, cpuLimit(4_500));
 
   it("warns exactly when the account total passes maxTotalInstructions", () => {
     fc.assert(
@@ -121,7 +122,7 @@ describe("instruction and account limits at the boundary", () => {
         expect(over).toContain("total-instructions");
       }),
     );
-  });
+  }, cpuLimit(7_200));
 
   it("warns exactly when the number of scripts passes maxActiveScripts", () => {
     fc.assert(

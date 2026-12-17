@@ -1,6 +1,6 @@
 # Releasing
 
-How to publish `target-profile-scripts` to npm and tag the release on GitHub. Written for 0.1.0, the first release; later releases follow the same steps from step 2 with their own version number.
+How `target-profile-scripts` gets from agent branches to `main`, npm and a GitHub tag. Written for 0.1.0, the first release; later releases follow the same steps with their own version number.
 
 ## The command name
 
@@ -8,11 +8,11 @@ The command is `target-ps`, with `target-profile-scripts` as a second name for t
 
 ## Steps
 
-Run from `~/code/target-profile-scripts`. Needs an npm account with two-factor auth, and `gh` signed in to GitHub (only for step 8).
+Steps 1 to 4 go through a pull request on GitHub; nothing is pushed to `main` directly. Steps 5 to 8 (tag, npm, GitHub release) are Forrest's alone: agents never tag, publish or make a release. Run them from `~/code/target-profile-scripts`. They need an npm account with two-factor auth and `gh` signed in to GitHub.
 
-### 1. Bring the work onto main
+### 1. Open the pull request
 
-The agent branches are a straight line on top of `main`, each one starting where an earlier one ends, so `main` fast-forwards to the top one: the branch that contains all the others. Merge that one; merging any branch below it leaves out the commits above it. Find it rather than trusting a name written here, because new agent work moves it:
+Agent work lives on local `agent/<topic>` branches in a straight line on top of `main`. The release goes out from the top one, the branch that contains all the others; a pull request from any branch below it leaves out the commits above it. Find it rather than trusting a name written here, because new agent work moves it:
 
     top=$(git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r b; do
       git for-each-ref --format='%(refname:short)' refs/heads/agent/ | while read -r o; do
@@ -21,22 +21,25 @@ The agent branches are a straight line on top of `main`, each one starting where
     done | head -n 1)
     echo "top: ${top:-none}"
 
-It prints the branch that holds every agent branch (`agent/flaky-hunt` on 2026-12-13). `top: none` means one branch forked off the line; sort it out before going on. Works in zsh and bash. Then:
+`top: none` means one branch forked off the line; sort it out before going on. Works in zsh and bash. Push that branch under its own name and open a pull request into `main`, or move an open one there:
 
-    git switch main
-    git pull --ff-only
-    git merge --ff-only "$top"
+    git push origin "$top:refs/heads/$top"
+    gh pr create --repo forrestblade/target-profile-scripts --base main --head "$top" --title "..." --body-file notes.md
+
+Before the push, read the whole diff against `main` for tokens, private data and paths under `/Users`.
 
 ### 2. Date the release
 
-In `CHANGELOG.md`, change `## [0.1.0] - not yet released` to today's date:
+Last commit on the release branch: in `CHANGELOG.md`, change `## [0.1.0] - not yet released` to the release date, and push the branch again:
 
     sed -i '' "s/^## \[0.1.0\] - not yet released$/## [0.1.0] - $(date +%Y-%m-%d)/" CHANGELOG.md
     git commit -am "docs(changelog): date 0.1.0"
 
 For a later release: move the lines under `## [Unreleased]` into a new `## [x.y.z] - date` section, add its compare link at the bottom, run `npm version x.y.z --no-git-tag-version`, and update the `target-ps --version` transcript in the README (its test fails until you do).
 
-### 3. Run every check locally
+### 3. Checks
+
+On the pull request, GitHub runs CI on Node 22, 24 and 26 (typecheck, lint of `scripts/`, coverage, build, pack check and pack smoke test); all three jobs must be green. Locally, the same checks:
 
     npm ci
     npm run typecheck
@@ -47,27 +50,33 @@ For a later release: move the lines under `## [Unreleased]` into a new `## [x.y.
     .github/scripts/pack-smoke.sh
     npm pack --dry-run
 
-`pack-check.mjs` prints `target-profile-scripts@0.1.0: 41 files, 16 scripts, ...` and fails on anything outside `dist/`, `scripts/`, README, LICENSE and package.json. The last command lists those files; no `test/`, `examples/`, `src/`, `docs/`, `coverage/` or dotfiles should appear.
+`pack-check.mjs` prints `target-profile-scripts@0.1.0: <n> files, 16 scripts, ...` (43 files on 2026-12-17: 41 before the child-process runner added `dist/hardstop.js` and its `.d.ts`) and fails on anything outside `dist/`, `scripts/`, README, LICENSE and package.json. The last command lists those files; no `test/`, `examples/`, `src/`, `docs/`, `coverage/` or dotfiles should appear.
 
 Scripts run with a 100 ms wall-clock limit by default, which a heavily loaded machine (load average around 20) can spend before a script finishes. Tests about what a script does give it 5 s instead (`roomy` in `test/helpers.ts`, and `--timeout` for the command line); only the tests about timing use short budgets. If a test fails only under load, rerun `npm test` before suspecting the code.
 
-### 4. Push main and wait for CI
+### 4. Review, audit, merge
 
-    git push origin main
-    gh run watch --exit-status $(gh run list --branch main --limit 1 --json databaseId --jq '.[0].databaseId')
+The pull request is merged only after two passes, each by someone who did not write the code: first a review, then a separate audit. Each one is a comment on the pull request that names its current head commit and says pass. A new commit on the branch voids both, so date the release (step 2) before asking for them. The audit merges, only when both verdicts name the head commit and the checks are green, and never with `--admin`:
 
-All three Node jobs (22, 24, 26) must be green. This is the first run of the updated workflow (actions v7, coverage, pack check and smoke test) on GitHub's runners.
+    gh pr view <n> --repo forrestblade/target-profile-scripts --json headRefOid,statusCheckRollup
+    gh pr merge <n> --repo forrestblade/target-profile-scripts --merge
 
-### 5. Tag
+`--merge` keeps the reviewed commits with their hashes and signatures; a rebase or squash merge would put commits nobody reviewed on `main`. The push to `main` starts CI once more; wait for it:
 
-`tag.gpgSign` is on, so this tag is signed with the SSH key:
+    gh run watch --exit-status $(gh run list --repo forrestblade/target-profile-scripts --branch main --limit 1 --json databaseId --jq '.[0].databaseId')
+
+Then bring the local `main` up to date: `git switch main && git pull --ff-only`.
+
+### 5. Tag (Forrest)
+
+On the merge commit on `main`. `tag.gpgSign` is on, so this tag is signed with the SSH key:
 
     git tag -a v0.1.0 -m "v0.1.0"
     git push origin v0.1.0
 
 The CHANGELOG's links point at this tag and start working now.
 
-### 6. Publish to npm
+### 6. Publish to npm (Forrest)
 
     npm login                 # once, in the browser
     npm publish --dry-run     # last look at the file list and the name
@@ -75,14 +84,14 @@ The CHANGELOG's links point at this tag and start working now.
 
 `prepublishOnly` runs the typecheck, the tests and a clean build before upload. The package is unscoped, so it is public without `--access public`. Provenance (`--provenance`) only works from CI, so it is not used here.
 
-### 7. Check what went out
+### 7. Check what went out (Forrest)
 
     npm view target-profile-scripts version dist.fileCount
     cd "$(mktemp -d)" && npx --yes target-profile-scripts --version
 
-Expect `0.1.0` and 41 files from the first command, `0.1.0` from the second.
+Expect `0.1.0` and the file count `pack-check.mjs` printed in step 3 from the first command, `0.1.0` from the second.
 
-### 8. GitHub release (optional)
+### 8. GitHub release (Forrest, optional)
 
     awk '/^## \[0.1.0\]/{f=1;next} /^## \[|^\[/{f=0} f' CHANGELOG.md > /tmp/notes.md
     gh release create v0.1.0 --title "v0.1.0" --notes-file /tmp/notes.md

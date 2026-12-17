@@ -4,10 +4,10 @@ import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runScript } from "../src/run.js";
 import { createVisitorState } from "../src/user.js";
-
 // For tests about what an error says: the default 100 ms budget also pays for describing
-// the error, and a busy machine with coverage on can spend that before the description.
-const roomy = { timeoutMs: 2_000 };
+// the error, and a busy machine can spend even 2 s before the description (2.4 s once, the
+// first run in a fresh worker on half a CPU, 2026-12-17).
+import { roomy } from "./helpers.js";
 
 const docsFrequency = {
   name: "frequency",
@@ -112,12 +112,17 @@ describe("runScript", () => {
     expect(run("throw { message: 'm', name: 'Custom' };").error).toMatchObject({ message: "m", name: "Custom" });
     expect(run("String = function () { for (;;) {} }; throw 5;").error?.message).toBe("5");
     expect(run("String = function () { for (;;) {} }; throw Symbol('s');").error?.message).toBe("Symbol(s)");
+    // A function is not a primitive: String() of it calls its toString, the script's code, so
+    // it is read in the script's context. Read in the runner, this throw would reach the caller.
+    expect(run("var f = function () {}; f.toString = function () { throw 1; }; throw f;").error?.message).toBe(
+      "Script threw a value that cannot be read as text",
+    );
   });
 
   it("does not hang on a thrown value whose getter never returns", () => {
     // The getter spends the whole budget; it must be long enough that the body itself, which
-    // took up to 60 ms to start on a busy machine, finishes first.
-    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 400 });
+    // took over 300 ms on a loaded Linux VM, finishes first.
+    const r = runScript({ name: "bad", source: "throw { get message() { for (;;) {} } };" }, {}, createVisitorState(), { timeoutMs: 1_000 });
     expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
   });
 
@@ -148,7 +153,10 @@ describe("runScript", () => {
 
 describe("runScript on thrown values with traps", () => {
   // Each of these hung the runner for good: the host read the value outside any time limit.
-  const run = (source: string) => runScript({ name: "trap", source }, {}, createVisitorState(), { timeoutMs: 300 });
+  // A case the runner gets through gets the roomy budget, which it does not spend. A case that
+  // hangs until the budget runs out gets 1 s: that is the body's room on a busy machine.
+  const run = (source: string, timeoutMs = roomy.timeoutMs) => runScript({ name: "trap", source }, {}, createVisitorState(), { timeoutMs });
+  const spends = 1_000;
 
   it("does not run a Proxy's getPrototypeOf trap on a thrown value or a rejection reason", () => {
     const proxy = "new Proxy({}, { getPrototypeOf: function () { for (;;) {} } })";
@@ -159,9 +167,11 @@ describe("runScript on thrown values with traps", () => {
   it("does not let Node read a stack getter or a get trap of a thrown value outside the budget", () => {
     // Node's vm reads `stack` of an exception that leaves runInContext, after the time limit.
     expect(run("throw { get stack() { for (;;) {} } };").error?.message).toBe("[object Object]");
-    expect(run("var e = new Error('s'); Object.defineProperty(e, 'stack', { get: function () { for (;;) {} } }); throw e;").error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(run("throw new Proxy({}, { get: function () { for (;;) {} } });").error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(run("return { toJSON: function () { throw new Proxy({}, { get: function () { for (;;) {} } }); } };").error?.message).toBe(
+    expect(run("var e = new Error('s'); Object.defineProperty(e, 'stack', { get: function () { for (;;) {} } }); throw e;", spends).error?.message).toBe(
+      "Script threw a value that cannot be read as text",
+    );
+    expect(run("throw new Proxy({}, { get: function () { for (;;) {} } });", spends).error?.message).toBe("Script threw a value that cannot be read as text");
+    expect(run("return { toJSON: function () { throw new Proxy({}, { get: function () { for (;;) {} } }); } };", spends).error?.message).toBe(
       "returned value cannot be stored: Script threw a value that cannot be read as text",
     );
   });
@@ -176,7 +186,8 @@ describe("runScript on thrown values with traps", () => {
 });
 
 describe("runScript on a script that tampers with what the runner uses to describe a throw", () => {
-  const run = (source: string) => runScript({ name: "tamper", source }, {}, createVisitorState(), { timeoutMs: 300 });
+  // The runner gets through each of these without spending the budget; 300 ms ran out on a busy machine.
+  const run = (source: string) => runScript({ name: "tamper", source }, {}, createVisitorState(), roomy);
 
   it("does not use the script's array iterator", () => {
     // A hanging iterator hung the runner; a throwing one made runScript throw.
@@ -220,8 +231,8 @@ describe("runScript on a script that pins the runner's slots on its global", () 
 });
 
 describe("runScript return values", () => {
-  // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 300 ms.
-  const run = (source: string, timeoutMs = 2_000) => {
+  // Generous, so a busy machine does not turn a refusal into a timeout; the hanging cases pass 1 s.
+  const run = (source: string, timeoutMs = roomy.timeoutMs) => {
     const state = createVisitorState({ bad: "keep" });
     return { result: runScript({ name: "bad", source }, {}, state, { timeoutMs }), state };
   };
@@ -265,8 +276,9 @@ describe("runScript return values", () => {
   });
 
   it("stops a getter or toJSON that never returns", () => {
-    refused("return { get x() { for (;;) {} } };", /timed out/i, 300);
-    refused("return { toJSON: function () { while (true) {} } };", /timed out/i, 300);
+    // The getter spends the budget; 1 s lets the body finish first on a busy machine.
+    refused("return { get x() { for (;;) {} } };", /timed out/i, 1_000);
+    refused("return { toJSON: function () { while (true) {} } };", /timed out/i, 1_000);
   });
 
   it("refuses cyclic objects", () => {
@@ -285,13 +297,14 @@ describe("runScript return values", () => {
   it("refuses a Proxy whose traps throw or never return", () => {
     refused("return new Proxy({}, { ownKeys: function () { throw new Error('trap'); } });", /trap/);
     refused("return new Proxy({ a: 1 }, { get: function () { throw new Error('get trap'); } });", /get trap/);
-    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i, 300);
+    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i, 1_000);
     refused("var p = Proxy.revocable({}, {}); p.revoke(); return p.proxy;", /revoked/i);
   });
 
   it("stores or refuses a very deep object, without throwing to the caller", () => {
     // Node 22 and 24 overflow the stack in JSON.stringify at this depth; Node 26 does not.
-    const { result, state } = run("var o = {}; for (var i = 0; i < 1e5; i++) o = { o: o }; return o;", 2_000);
+    // About 0.5 s on a busy Mac and over 2 s on a loaded Linux VM; nothing here spends the budget.
+    const { result, state } = run("var o = {}; for (var i = 0; i < 1e5; i++) o = { o: o }; return o;", 10_000);
     if (result.error) {
       expect(result.error.message).toMatch(/^returned value cannot be stored: .*call stack/i);
       expect(state.attributes.bad).toBe("keep");
@@ -351,7 +364,7 @@ function noLeakedRejections() {
 describe("runScript promises a script leaves rejected", () => {
   noLeakedRejections();
 
-  const run = (source: string, timeoutMs = 2_000) => {
+  const run = (source: string, timeoutMs = roomy.timeoutMs) => {
     const state = createVisitorState({ late: "keep" });
     return { result: runScript({ name: "late", source }, {}, state, { timeoutMs }), state };
   };
@@ -387,14 +400,15 @@ describe("runScript promises a script leaves rejected", () => {
   });
 
   it("does not hang on a rejection reason that cannot be read", () => {
-    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 400);
+    // The getter spends the budget; 1 s lets the body finish first on a busy machine.
+    const { result } = run("Promise.reject({ get message() { for (;;) {} } }); return 1;", 1_000);
     expect(result.error?.message).toBe('script "late" left a promise rejected that nothing handled: Script threw a value that cannot be read as text');
   });
 
   it("names a reason that is a primitive without the script's help", () => {
     // String is the script's to replace; a number, string, boolean, bigint or symbol reads the
     // same in this realm, so its text needs no call into the script and no budget left.
-    const { result } = run("String = function () { for (;;) {} }; Promise.reject(7); Promise.reject(Symbol('s')); return 1;", 400);
+    const { result } = run("String = function () { for (;;) {} }; Promise.reject(7); Promise.reject(Symbol('s')); return 1;");
     expect(result.error?.message).toBe('script "late" left 2 promises rejected that nothing handled; the first: 7');
   });
 
@@ -407,7 +421,7 @@ describe("runScript promises a script leaves rejected", () => {
   });
 
   it("handles a rejection even when the script hid Promise's constructor behind a getter", () => {
-    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;", 400);
+    const { result } = run("Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); Promise.reject(1); return 1;");
     expect(result.error?.message).toMatch(/rejected that nothing handled: 1$/);
   });
 
@@ -426,8 +440,9 @@ describe("runScript on a frozen promise with a constructor getter that never ret
     try {
       const source = "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
       const state = createVisitorState({ frozen: "keep" });
-      const result = runScript({ name: "frozen", source }, {}, state, { timeoutMs: 100 });
-      expect(result.error?.message).toBe("Script execution timed out after 100ms");
+      // The getter spends the budget; 1 s lets the body freeze the promise first on a busy machine.
+      const result = runScript({ name: "frozen", source }, {}, state, { timeoutMs: 1_000 });
+      expect(result.error?.message).toBe("Script execution timed out after 1000ms");
       expect(state.attributes.frozen).toBe("keep");
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(leaked).toBe(1);
@@ -464,45 +479,64 @@ describe("runScript on a frozen promise with a constructor getter that throws", 
 
 describe("runScript time budget", () => {
   noLeakedRejections();
-  // Spend half the budget in the body, then hang in the next stage. One budget means the
-  // whole run ends near 600 ms; a budget per stage (the old behaviour) ends past 900 ms.
-  // The 300 ms left after the body is room for a busy machine, where starting the body
-  // alone took up to 60 ms.
+  // Spend 300 ms of a 1 s budget in the body, then hang in the next stage. With one budget that
+  // stage gets what is left, at most 700 ms; with a budget per stage (the old behaviour) it got
+  // the whole 1 s again. The limits Node is given are checked, not the run's time, which a busy
+  // machine stretches; the 700 ms left after the body are its room to pause there.
   const busy = "var t = Date.now(); while (Date.now() - t < 300) {}";
-  const run = (source: string) => runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 600 });
+  const run = (source: string) => {
+    const limits: number[] = [];
+    const original = vm.runInContext;
+    const spy = vi.spyOn(vm, "runInContext").mockImplementation((code, context, options) => {
+      if (typeof options === "object" && options.timeout !== undefined) limits.push(options.timeout);
+      return original(code, context, options);
+    });
+    try {
+      return { r: runScript({ name: "slow", source: `${busy}\n${source}` }, {}, createVisitorState(), { timeoutMs: 1_000 }), limits };
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const oneBudget = (limits: number[]) => {
+    // The body first, then at least one more step.
+    expect(limits.length).toBeGreaterThan(1);
+    expect(limits[limits.length - 1]).toBeLessThanOrEqual(700);
+  };
 
   it("counts reading the return value against the same budget", () => {
-    const r = run("return { toJSON: function () { for (;;) {} } };");
-    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 600ms");
-    expect(r.durationMs).toBeLessThan(800);
+    const { r, limits } = run("return { toJSON: function () { for (;;) {} } };");
+    expect(r.error?.message).toBe("returned value cannot be stored: Script execution timed out after 1000ms");
+    oneBudget(limits);
   });
 
   it("counts describing a thrown value against the same budget", () => {
-    const r = run("throw { get message() { for (;;) {} } };");
+    const { r, limits } = run("throw { get message() { for (;;) {} } };");
     expect(r.error?.message).toBe("Script threw a value that cannot be read as text");
-    expect(r.durationMs).toBeLessThan(800);
+    oneBudget(limits);
   });
 
   it("counts reading a rejection reason against the same budget", () => {
-    const r = run("Promise.reject({ get message() { for (;;) {} } });");
+    const { r, limits } = run("Promise.reject({ get message() { for (;;) {} } });");
     expect(r.error?.message).toMatch(/cannot be read as text$/);
-    expect(r.durationMs).toBeLessThan(800);
+    oneBudget(limits);
   });
 
   it("does not count the runner's own setup against the script", () => {
     // Putting the sandbox objects in a fresh context can be slow on a busy machine; the
-    // script still gets its whole budget. Slow that step down by 300 ms, nothing else.
+    // script still gets its whole budget. Slow that step down past the whole budget, nothing
+    // else; 1 s gives the body room on a busy machine.
+    const budget = 1_000;
     const run = vm.runInContext;
     const spy = vi.spyOn(vm, "runInContext").mockImplementation((code, ...rest) => {
       const out = run(code, ...rest);
       if (code.startsWith("[JSON.stringify,")) {
         const t = performance.now();
-        while (performance.now() - t < 300) {}
+        while (performance.now() - t < budget + 100) {}
       }
       return out;
     });
     try {
-      const r = runScript({ name: "quick", source: "return 1;" }, {}, createVisitorState(), { timeoutMs: 200 });
+      const r = runScript({ name: "quick", source: "return 1;" }, {}, createVisitorState(), { timeoutMs: budget });
       expect(spy).toHaveBeenCalled();
       expect(r.error).toBeUndefined();
       expect(r.value).toBe(1);

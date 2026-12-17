@@ -6,7 +6,7 @@ import { runScript, type RequestInput, type RunResult } from "../src/run.js";
 import { simulate } from "../src/simulate.js";
 import { createVisitorState, type VisitorState } from "../src/user.js";
 import { es5Script, expr, request } from "./arbitraries.js";
-import { script } from "./helpers.js";
+import { cpuLimit, script } from "./helpers.js";
 
 // A generous wall-clock cap: these properties are about results, and a busy CI
 // machine with coverage on must not turn a slow run into a different answer.
@@ -67,7 +67,7 @@ describe("runScript on random scripts", () => {
         else expect(state.attributes.s).toBe(result.value);
       }),
     );
-  });
+  }, cpuLimit(5_000));
 
   it("gives the same result and leaves the same profile when run twice on copies of one profile", () => {
     fc.assert(
@@ -79,7 +79,7 @@ describe("runScript on random scripts", () => {
         expect(b).toEqual(a);
       }),
     );
-  });
+  }, cpuLimit(6_500));
 
   it("turns whatever a script throws into an Error, without throwing itself", () => {
     const thrown = fc.oneof(
@@ -103,7 +103,7 @@ describe("runScript on random scripts", () => {
         expect(typeof result.error!.name).toBe("string");
       }),
     );
-  });
+  }, cpuLimit(3_500));
 
   it("keeps only plain data from whatever a script returns, or refuses it with an Error", () => {
     const hostile = fc.constantFrom(
@@ -139,7 +139,7 @@ describe("runScript on random scripts", () => {
       }),
       { numRuns: 200 },
     );
-  });
+  }, cpuLimit(10_500));
 
   it("does not change the request it was given", () => {
     fc.assert(
@@ -149,7 +149,7 @@ describe("runScript on random scripts", () => {
         expect(req).toEqual(copy);
       }),
     );
-  });
+  }, cpuLimit(2_600));
 });
 
 describe("shipped scripts are deterministic", () => {
@@ -163,7 +163,7 @@ describe("shipped scripts are deterministic", () => {
         expect(b).toEqual(a);
       }),
     );
-  });
+  }, cpuLimit(4_200));
 
   it("replaying the same requests twice gives the same journey", () => {
     fc.assert(
@@ -175,7 +175,6 @@ describe("shipped scripts are deterministic", () => {
       }),
       { numRuns: 30 },
     );
-    // About 5,000 sandboxes; with coverage at load average 15-20 this took about 40 s,
-    // with or without the change that builds the sandbox objects in the script's context.
-  }, 120_000);
+    // About 5,000 sandboxes: 34 s on a busy Mac, up to 196 s with two suites in loaded Linux VMs.
+  }, cpuLimit(34_000));
 });
