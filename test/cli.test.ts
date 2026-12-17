@@ -127,7 +127,7 @@ describe("CLI", { timeout: spawnLimit + 30_000 }, () => {
     const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "run", "scripts/visitCount.js", "--requests", "examples/requests.json", "--timeout", String(roomy.timeoutMs)], {
       cwd,
       encoding: "utf8",
-      timeout: 20_000,
+      timeout: spawnLimit,
       env: { ...process.env, TARGET_PS_CHILD: "1" },
     });
     expect(result.stderr).toBe("");
