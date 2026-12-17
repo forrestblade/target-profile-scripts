@@ -23,8 +23,16 @@ async function countingLeaks(body: () => void): Promise<number> {
   }
 }
 
-/** The time limit of each step settle runs: pin, mark (the pinned promises, then the rest) and drain, in order. */
-function stepTimeouts(source: string, timeoutMs: number, count = 3): { result: RunResult; steps: [string, number | undefined][] } {
+/**
+ * The time limit of each step settle runs: pin, mark (the pinned promises, then the rest) and
+ * drain, in order; the first `count`. With `pauseAfterPin` the runner's own code waits out the
+ * whole budget after pinning, as a paused machine would.
+ */
+function stepTimeouts(
+  source: string,
+  timeoutMs: number,
+  { pauseAfterPin = false, count = 3 } = {},
+): { result: RunResult; steps: [string, number | undefined][] } {
   const original = vm.Script.prototype.runInContext;
   const steps: [string, number | undefined][] = [];
   const spy = vi.spyOn(vm.Script.prototype, "runInContext").mockImplementation(function (this: vm.Script, context, options) {
@@ -32,7 +40,12 @@ function stepTimeouts(source: string, timeoutMs: number, count = 3): { result: R
     const timeout = typeof options === "object" ? options.timeout : undefined;
     if (Array.isArray(call)) steps.push([call[5] === true ? "pin" : "mark", timeout]);
     else if (steps.length > 0) steps.push(["drain", timeout]);
-    return original.call(this, context, options);
+    const out = original.call(this, context, options);
+    if (pauseAfterPin && steps.length === 1) {
+      const t = Date.now();
+      while (Date.now() - t < timeoutMs + 50) {}
+    }
+    return out;
   });
   try {
     // Whatever runs after settle's steps (describing a reason) is not settle's.
@@ -285,22 +298,29 @@ describe("runScript promise handling after a time-out", () => {
 
   it("gives marking and draining at least 250 ms when a constructor could not be pinned", () => {
     // Only the limits: past the budget, this run times out (the floors are not the script's).
-    const { steps } = stepTimeouts("var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 100);
-    expect(steps.map(([step]) => step)).toEqual(["pin", "mark", "drain"]);
-    expect(steps[0][1]).toBeUndefined();
-    expect(steps[1][1]).toBeGreaterThanOrEqual(250);
-    expect(steps[2][1]).toBeGreaterThanOrEqual(250);
+    // The budget is spent by a pause after pinning, not by the body, which 100 ms did not
+    // always leave room for on a loaded machine: so both steps get exactly their floor.
+    const { steps } = stepTimeouts("var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 1_000, { pauseAfterPin: true });
+    expect(steps).toEqual([
+      ["pin", undefined],
+      ["mark", 250],
+      ["drain", 250],
+    ]);
   });
 
   it("marks the pinned promises with no time limit before the ones that could not be pinned", () => {
     // One frozen promise must not put the others under the floor: marking many of them could
     // run out of time part way and leave the rest to reach the process.
-    const { steps } = stepTimeouts("Promise.reject(new Error('a')); var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;", 100, 4);
-    expect(steps.map(([step]) => step)).toEqual(["pin", "mark", "mark", "drain"]);
-    expect(steps[0][1]).toBeUndefined();
-    expect(steps[1][1]).toBeUndefined();
-    expect(steps[2][1]).toBeGreaterThanOrEqual(250);
-    expect(steps[3][1]).toBeGreaterThanOrEqual(250);
+    // The budget is spent by a pause after pinning, as in the test above, so the unpinned
+    // promise's steps get exactly their floor.
+    const source = "Promise.reject(new Error('a')); var p = Promise.reject(new Error('gone')); Object.freeze(p); return 1;";
+    const { steps } = stepTimeouts(source, 1_000, { pauseAfterPin: true, count: 4 });
+    expect(steps).toEqual([
+      ["pin", undefined],
+      ["mark", undefined],
+      ["mark", 250],
+      ["drain", 250],
+    ]);
   });
 
   for (const step of ["mark", "drain"] as const) {
