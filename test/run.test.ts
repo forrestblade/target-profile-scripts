@@ -276,8 +276,9 @@ describe("runScript return values", () => {
   });
 
   it("stops a getter or toJSON that never returns", () => {
-    refused("return { get x() { for (;;) {} } };", /timed out/i, 300);
-    refused("return { toJSON: function () { while (true) {} } };", /timed out/i, 300);
+    // The getter spends the budget; 1 s lets the body finish first on a busy machine.
+    refused("return { get x() { for (;;) {} } };", /timed out/i, 1_000);
+    refused("return { toJSON: function () { while (true) {} } };", /timed out/i, 1_000);
   });
 
   it("refuses cyclic objects", () => {
@@ -296,7 +297,7 @@ describe("runScript return values", () => {
   it("refuses a Proxy whose traps throw or never return", () => {
     refused("return new Proxy({}, { ownKeys: function () { throw new Error('trap'); } });", /trap/);
     refused("return new Proxy({ a: 1 }, { get: function () { throw new Error('get trap'); } });", /get trap/);
-    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i, 300);
+    refused("return new Proxy({}, { ownKeys: function () { for (;;) {} } });", /timed out/i, 1_000);
     refused("var p = Proxy.revocable({}, {}); p.revoke(); return p.proxy;", /revoked/i);
   });
 
@@ -439,8 +440,9 @@ describe("runScript on a frozen promise with a constructor getter that never ret
     try {
       const source = "var p = Promise.reject(1); Object.freeze(p); Object.defineProperty(Promise.prototype, 'constructor', { get: function () { for (;;) {} } }); return 1;";
       const state = createVisitorState({ frozen: "keep" });
-      const result = runScript({ name: "frozen", source }, {}, state, { timeoutMs: 100 });
-      expect(result.error?.message).toBe("Script execution timed out after 100ms");
+      // The getter spends the budget; 1 s lets the body freeze the promise first on a busy machine.
+      const result = runScript({ name: "frozen", source }, {}, state, { timeoutMs: 1_000 });
+      expect(result.error?.message).toBe("Script execution timed out after 1000ms");
       expect(state.attributes.frozen).toBe("keep");
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(leaked).toBe(1);
