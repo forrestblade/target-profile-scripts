@@ -444,10 +444,17 @@ describe("runScript promise handling against a script that tries to run code in 
     // Handling many promises is the runner's work past the budget (each takes a few
     // microseconds, most of it Node's rejection tracking); it must not stop part way and
     // leak the rest to the process. With far more, Node's own list of unhandled rejections
-    // overflows while the body runs, whatever the runner does. 5 s, so the time limit ends the
-    // empty loop: when it ends a loop that makes rejected promises, Node can miss it for
-    // seconds or for good (docs/runner-limits.md), which no runner can help.
-    { what: "200,000 rejected promises, then a time-out", source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); for (;;) {}", expect: "timed out", withinMs: 20_000, timeoutMs: 5_000 },
+    // overflows while the body runs, whatever the runner does. The time-out comes while the
+    // return value is read, in a call of its own: when Node's time limit ends the call that
+    // made the rejected promises, a busy machine can make it miss the limit for good (4 to 6
+    // of 10 loaded processes on Linux; docs/runner-limits.md), which no runner can help.
+    {
+      what: "200,000 rejected promises, then a time-out",
+      source: "for (var i = 0; i < 2e5; i++) Promise.reject(1); return { toJSON: function () { for (;;) {} } };",
+      expect: "store timed out",
+      withinMs: 20_000,
+      timeoutMs: 5_000,
+    },
     // A body cut off by its time limit leaves the jobs it queued in the context's queue. Every
     // promise took the pin, so marking has no time limit, and the run failed, so nothing may drain
     // that queue: draining it would run the script's job with no time limit.
@@ -482,6 +489,8 @@ describe("runScript promise handling against a script that tries to run code in 
         expect(r.stored, what).toBe("kept");
       } else if (want === "timed out") {
         expect(r.error, what).toMatch(/^Script execution timed out after \d+ms$/);
+      } else if (want === "store timed out") {
+        expect(r.error, what).toMatch(/^returned value cannot be stored: Script execution timed out after \d+ms$/);
       } else {
         expect(r.error, what).toMatch(/^script "s" left a promise rejected that nothing handled/);
       }
