@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { writeSync } from "node:fs";
+import { constants } from "node:os";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { main } from "./command.js";
@@ -8,6 +9,11 @@ import { hardStop, type Note } from "./hardstop.js";
 import { scriptWatch } from "./run.js";
 
 const CHILD = "TARGET_PS_CHILD";
+const STOP_SIGNALS = (
+  process.platform === "win32"
+    ? ["SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK"]
+    : ["SIGTERM", "SIGHUP", "SIGINT", "SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU", "SIGVTALRM", ...(process.platform === "linux" ? ["SIGPWR", "SIGSTKFLT", "SIGIO"] : [])]
+) as NodeJS.Signals[];
 
 // Only `run` runs scripts; lint, --help and --version stay in one process. A file named
 // "run" given to lint costs a child process and nothing else.
@@ -26,12 +32,20 @@ if (process.env[CHILD] !== "1" && process.argv.slice(2).includes("run")) {
   });
   (child.stdio[3] as Readable).setEncoding("utf8").on("data", watcher.read);
   // A stuck child would outlive a parent stopped from outside. Ctrl-C in a terminal signals
-  // both, but a supervisor may send SIGINT to this process alone. After killing the child this
-  // process ends by the same signal, as the command did when it ran in one process.
-  for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) {
+  // both, but a supervisor may signal this process alone. After killing the child this process
+  // ends by the same signal, as the command did when it ran in one process. Every signal that
+  // ends Node by default is here except SIGKILL, which cannot be caught, and SIGSEGV, SIGBUS,
+  // SIGFPE, SIGILL, SIGABRT, SIGTRAP, SIGSYS and SIGPROF, which report a fault or serve a
+  // profiler or debugger, and which Node advises against catching.
+  for (const signal of STOP_SIGNALS) {
     process.once(signal, () => {
       child.kill("SIGKILL");
-      process.kill(process.pid, signal);
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        // Windows can send itself only a few signals.
+        process.exit(128 + (constants.signals[signal] ?? 0));
+      }
     });
   }
   child.on("exit", (code) => {

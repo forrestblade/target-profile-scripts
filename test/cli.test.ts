@@ -201,8 +201,13 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The command runs scripts in a child process; a parent stopped from outside must take it along,
 // or a script whose time limit Node lost runs on for good. Ctrl-C in a terminal signals both,
-// but a supervisor may send SIGINT to the parent alone. Not on Windows, which has no such signals.
-const stopSignals = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
+// but a supervisor may send a signal to the parent alone. Every signal that ends Node by
+// default is covered except SIGKILL, which cannot be caught, and the ones that report a fault
+// or serve a profiler or debugger (docs/runner-limits.md). Not on Windows, which has no such signals.
+const stopSignals = [
+  "SIGTERM", "SIGHUP", "SIGINT", "SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU", "SIGVTALRM",
+  ...(process.platform === "linux" ? ["SIGPWR", "SIGSTKFLT", "SIGIO"] : []),
+] as NodeJS.Signals[];
 describe.skipIf(process.platform === "win32").concurrent("CLI stopped from outside", () => {
   const tmp = mkdtempSync(join(tmpdir(), "target-ps-cli-"));
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
